@@ -1,7 +1,7 @@
 {
   "name": "Docker Control Center official application catalog",
   "schema_version": 1,
-  "updated": "2026-11-01",
+  "updated": "2026-11-30",
   "repository": "https://github.com/hattimon/DCC",
   "apps": [
     {
@@ -1426,6 +1426,47 @@
       "homepage_url": "",
       "icon_text": "🗑",
       "icon_url": "catalog/media/icons/file-browser.png"
+    },
+    {
+      "name": "FileBrowser Quantum",
+      "image": "ghcr.io/gtsteffaniak/filebrowser:2.1.0-stable",
+      "category": "Narzędzia 🧰 › Pliki",
+      "categories": [
+        "Aplikacje WWW 🌍"
+      ],
+      "description": "Webowy menedżer plików z wyszukiwaniem, podglądem multimediów i dokumentów, WebDAV, udostępnianiem oraz kontrolą dostępu.",
+      "default_name": "filebrowser-quantum",
+      "container_port": "80",
+      "host_port": "8097",
+      "extra": "-v filebrowser_quantum_files:/srv -v filebrowser_quantum_data:/home/filebrowser/data --restart unless-stopped",
+      "command": "",
+      "notes": "Zaloguj się jako admin, używając początkowego hasła z logów kontenera, i zmień je. Wolumen danych przechowuje konfigurację i bazę SQLite, a /srv jest źródłem plików. Aby umożliwić zapis, źródło musi być zapisywalne dla UID:GID 1000:1000; możesz też podłączyć własny katalog do /srv z odpowiednimi uprawnieniami. Udostępniaj panel tylko w zaufanej sieci lub przez HTTPS.",
+      "lightweight": false,
+      "category_en": "Tools 🧰 › Files",
+      "categories_en": [
+        "Web Apps 🌍"
+      ],
+      "description_en": "Web file manager with search, media and document previews, WebDAV, sharing and access controls.",
+      "notes_en": "Sign in as admin using the initial password from the container logs and change it. The data volume persists configuration and the SQLite database, while /srv is the file source. For uploads, the source must be writable by UID:GID 1000:1000; you may also mount your own directory at /srv with suitable permissions. Expose the UI only on a trusted network or via HTTPS.",
+      "engines": [
+        "docker"
+      ],
+      "archs": [
+        "x86_64",
+        "amd64",
+        "aarch64",
+        "arm64"
+      ],
+      "source_url": "https://github.com/gtsteffaniak/filebrowser",
+      "docs_url": "https://filebrowserquantum.com/en/docs/getting-started/docker/",
+      "homepage_url": "https://filebrowserquantum.com/",
+      "icon_text": "📁",
+      "upstream_repo": "gtsteffaniak/filebrowser",
+      "latest_release": "v2.1.0-stable",
+      "latest_release_url": "https://github.com/gtsteffaniak/filebrowser/releases/tag/v2.1.0-stable",
+      "ram_min_mb": 512,
+      "storage_type": "volume",
+      "security_exposure": "lan_only"
     },
     {
       "name": "ntfy",
