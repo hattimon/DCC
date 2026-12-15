@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import re
 import unittest
 
 from dcc_catalog import catalog_application_key, catalog_image_is_older, parse_access_details, redact_log_access_details, validate_catalog_uniqueness
@@ -60,6 +61,37 @@ class CatalogIdentityTests(unittest.TestCase):
                 dict(name='App', image='example/app:2', default_name='app'),
                 dict(name='App', image='other/app:1', default_name='app')]
         validate_catalog_uniqueness(apps)
+
+    def test_first_party_catalog_entries_have_consistent_release_image_and_links(self):
+        apps = json.loads((Path(__file__).resolve().parents[1] / 'dcc-catalog.json').read_text(encoding='utf-8'))['apps']
+        checked = 0
+        for app in apps:
+            image = str(app.get('image') or '')
+            if str(app.get('upstream_repo') or '').lower() != 'hattimon/dcc' or not image.lower().startswith('ghcr.io/hattimon/'):
+                continue
+            pattern = str(app.get('release_tag_pattern') or '')
+            if not pattern:
+                continue
+            checked += 1
+            release = str(app.get('latest_release') or '')
+            self.assertRegex(release, f'^(?:{pattern})$', f"{app['name']} latest_release does not match release_tag_pattern")
+            self.assertEqual(
+                app.get('latest_release_url'),
+                f'https://github.com/hattimon/DCC/releases/tag/{release}',
+                f"{app['name']} latest_release_url must match latest_release",
+            )
+            strategy = str(app.get('image_tag_from_release') or '')
+            if strategy.startswith('strip-prefix:'):
+                prefix = strategy.split(':', 1)[1]
+                self.assertTrue(release.startswith(prefix), f"{app['name']} release {release} missing prefix {prefix}")
+                expected_tag = release[len(prefix):]
+                self.assertEqual(image.rsplit(':', 1)[1], expected_tag, f"{app['name']} image tag drifted from latest_release")
+            for url_key in ('source_url', 'docs_url', 'homepage_url'):
+                url = str(app.get(url_key) or '')
+                match = re.search(r'/tree/([^/]+)/', url)
+                if match and match.group(1) != 'main':
+                    self.assertEqual(match.group(1), release, f"{app['name']} {url_key} tag drifted from latest_release")
+        self.assertGreaterEqual(checked, 2)
 
 
 if __name__ == '__main__':

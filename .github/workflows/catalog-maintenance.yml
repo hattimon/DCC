@@ -49,7 +49,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           if [[ "$CATALOG_KIND" == metadata ]]; then
-            python tools/update_catalog_metadata.py
+            python tools/update_catalog_metadata.py --verify-first-party
           else
             python tools/update_catalog_metadata.py --skip-metadata --discover
           fi
@@ -65,17 +65,32 @@ jobs:
             exit 0
           fi
           prefix="automation/catalog-$CATALOG_KIND"
-          existing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?base=main&state=open&per_page=100" |
+          existing_branch="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?base=main&state=open&per_page=100" |
             jq -sr --arg prefix "$prefix" --arg repo "$GITHUB_REPOSITORY" '
               [ .[][] | select(.head.repo.full_name == $repo)
-                | select(.head.ref == $prefix or (.head.ref | startswith($prefix + "-"))) ] | length')"
-          if [[ "$existing" != 0 ]]; then
-            echo "This part of the catalog already has a pull request awaiting review."
+                | select(.head.ref == $prefix or (.head.ref | startswith($prefix + "-")))
+                | .head.ref ] | first // empty')"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [[ -n "$existing_branch" ]]; then
+            refreshed="$(mktemp)"
+            cp -- "$CATALOG_FILE" "$refreshed"
+            git checkout -- "$CATALOG_FILE"
+            git fetch origin "refs/heads/$existing_branch:refs/remotes/origin/$existing_branch"
+            git checkout -B "$existing_branch" "refs/remotes/origin/$existing_branch"
+            cp -- "$refreshed" "$CATALOG_FILE"
+            rm -f -- "$refreshed"
+            if git diff --quiet -- "$CATALOG_FILE"; then
+              echo "The open catalog pull request ($existing_branch) already matches the refreshed catalog."
+              exit 0
+            fi
+            git add -- "$CATALOG_FILE"
+            git commit -m "chore(catalog): refresh $CATALOG_KIND"
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin "HEAD:refs/heads/$existing_branch"
+            echo "Updated open catalog pull request branch $existing_branch."
             exit 0
           fi
           branch="$prefix-$GITHUB_RUN_ID"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -- "$CATALOG_FILE"
           git commit -m "chore(catalog): refresh $CATALOG_KIND"
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin "HEAD:refs/heads/$branch"

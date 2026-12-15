@@ -252,6 +252,55 @@ class CatalogMaintenanceTests(unittest.TestCase):
             discovered = json.loads(candidates.read_text(encoding="utf-8"))["candidates"]
             self.assertEqual(discovered[0]["full_name"], "example/new-app")
 
+    def test_first_party_parity_detects_release_image_and_ghcr_drift(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "dcc-catalog.json"
+            payload = {
+                "schema_version": 1,
+                "apps": [
+                    {
+                        "name": "DCC Web",
+                        "image": "ghcr.io/hattimon/dcc-web:0.3.7",
+                        "archs": ["amd64", "arm64"],
+                        "upstream_repo": "hattimon/DCC",
+                        "latest_release": "dcc-web-v0.3.7",
+                        "latest_release_url": "https://github.com/hattimon/DCC/releases/tag/dcc-web-v0.3.7",
+                        "release_tag_pattern": r"dcc-web-v[0-9]+\.[0-9]+\.[0-9]+",
+                        "image_tag_from_release": "strip-prefix:dcc-web-v",
+                    }
+                ],
+            }
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            with patch.object(
+                maintenance,
+                "latest_release",
+                return_value=("dcc-web-v0.3.8", "https://github.com/hattimon/DCC/releases/tag/dcc-web-v0.3.8"),
+            ), patch.object(maintenance, "registry_image_supports_architectures", return_value=True):
+                issues = maintenance.verify_first_party_catalog_parity(path)
+            self.assertTrue(any("latest_release" in item and "dcc-web-v0.3.8" in item for item in issues), issues)
+            self.assertTrue(any("image" in item and "0.3.8" in item for item in issues), issues)
+
+            payload["apps"][0].update(
+                image="ghcr.io/hattimon/dcc-web:0.3.8",
+                latest_release="dcc-web-v0.3.8",
+                latest_release_url="https://github.com/hattimon/DCC/releases/tag/dcc-web-v0.3.8",
+            )
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            with patch.object(
+                maintenance,
+                "latest_release",
+                return_value=("dcc-web-v0.3.8", "https://github.com/hattimon/DCC/releases/tag/dcc-web-v0.3.8"),
+            ), patch.object(maintenance, "registry_image_supports_architectures", return_value=False):
+                missing_arch = maintenance.verify_first_party_catalog_parity(path)
+            self.assertTrue(any("missing required architectures" in item for item in missing_arch), missing_arch)
+
+            with patch.object(
+                maintenance,
+                "latest_release",
+                return_value=("dcc-web-v0.3.8", "https://github.com/hattimon/DCC/releases/tag/dcc-web-v0.3.8"),
+            ), patch.object(maintenance, "registry_image_supports_architectures", return_value=True):
+                self.assertEqual(maintenance.verify_first_party_catalog_parity(path), [])
+
 
 if __name__ == "__main__":
     unittest.main()
