@@ -1,14 +1,24 @@
-FROM docker:29-cli AS cli
-FROM python:3.12-slim-bookworm
+FROM docker:29.10.2-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 AS cli
+FROM docker/compose-bin:v5.8.1@sha256:37ba7d58d1177e10aa5a1bd0053aab6b8c4e09f20f24f5f27b5684bd430164cb AS compose
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cfff18f50a493b2187d38f35387a4ba2c906ecbc9fc80c3434fdb526837ed063
 LABEL io.dcc.web.remote-maintenance="1"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/home/dcc DCC_WEB_DATA=/data DCC_WEB_CONTAINER_NAME=dcc-web
-RUN apt-get update && apt-get install -y --no-install-recommends openssh-client ca-certificates util-linux && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 10001 dcc && mkdir /data && chown dcc:dcc /data
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates openssh-client setpriv shadow docker-cli-buildx python-3.12 py3.12-pip \
+    && useradd --create-home --uid 10001 dcc \
+    && mkdir /data \
+    && chown dcc:dcc /data \
+    && python3.12 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
 COPY --from=cli /usr/local/bin/docker /usr/local/bin/docker
-COPY --from=cli /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
+COPY --from=compose /docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 WORKDIR /opt/dcc
 COPY apps/dcc-web/requirements.txt /tmp/dcc-web-requirements.txt
 RUN python -m pip install --no-cache-dir --disable-pip-version-check --upgrade pip==26.3 \
     && python -m pip install --no-cache-dir --disable-pip-version-check -r /tmp/dcc-web-requirements.txt
+# Compatibility for older Updater versions that retain the Debian PATH.
+RUN printf '%s\n' '#!/bin/sh' 'exec /opt/venv/bin/python "$@"' > /usr/local/bin/python \
+    && chmod 0755 /usr/local/bin/python
 COPY dcc_catalog.py dcc-catalog.json ./
 COPY catalog/media ./catalog/media
 COPY apps/container-updater/updater.py ./apps/container-updater/updater.py

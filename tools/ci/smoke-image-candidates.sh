@@ -25,8 +25,20 @@ smoke() (
     [[ "$(docker image inspect --format '{{.Architecture}}' "$image")" == "${platform#linux/}" ]]
   done
   package_format='${binary:Package}\t${Version}\t${source:Package}\n'
-  docker run --rm --network none --entrypoint dpkg-query "$previous" -W -f="$package_format" > "$reports/$kind-published-packages.txt"
-  docker run --rm --network none --entrypoint dpkg-query "$candidate" -W -f="$package_format" > "$reports/$kind-candidate-packages.txt"
+  inventory() {
+    docker run --rm --network none --entrypoint sh "$1" -ec '
+      if command -v dpkg-query >/dev/null 2>&1; then
+        dpkg-query -W -f="$1"
+      elif command -v apk >/dev/null 2>&1; then
+        apk info -v
+      else
+        echo "Unsupported package manager" >&2
+        exit 1
+      fi
+    ' sh "$package_format"
+  }
+  inventory "$previous" > "$reports/$kind-published-packages.txt"
+  inventory "$candidate" > "$reports/$kind-candidate-packages.txt"
   docker image inspect --format '{{.Architecture}} {{.Size}}' "$candidate" > "$reports/$kind-image.txt"
 
   start() {
@@ -64,11 +76,15 @@ smoke() (
 )
 
 if [[ "$component" == all || "$component" == web ]]; then
-  docker build --pull --platform "$platform" -f apps/dcc-web/Dockerfile -t dcc-candidate-web .
-  smoke web ghcr.io/hattimon/dcc-web:0.3.4 http://127.0.0.1:8789/api/health master-key
+  if [[ "${DCC_PREBUILT_CANDIDATE:-0}" != 1 ]]; then
+    docker build --pull --platform "$platform" -f apps/dcc-web/Dockerfile -t dcc-candidate-web .
+  fi
+  smoke web ghcr.io/hattimon/dcc-web:0.3.7 http://127.0.0.1:8789/api/health master-key
 fi
 if [[ "$component" == all || "$component" == updater ]]; then
-  docker build --pull --platform "$platform" -t dcc-candidate-updater apps/container-updater
+  if [[ "${DCC_PREBUILT_CANDIDATE:-0}" != 1 ]]; then
+    docker build --pull --platform "$platform" -t dcc-candidate-updater apps/container-updater
+  fi
   smoke updater ghcr.io/hattimon/dcc-container-updater:1.1.9 http://127.0.0.1:8788/health admin_password_hash
   docker run --rm --network none --entrypoint python \
     --mount "type=bind,source=$PWD/apps/container-updater/tests,target=/test,readonly" \

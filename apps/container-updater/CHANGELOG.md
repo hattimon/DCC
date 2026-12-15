@@ -1,3 +1,15 @@
+# DCC Container Updater 1.1.10
+
+Standalone updates now compare the old image defaults with inspected container environment and the target defaults. Custom values (including PATH and empty values) remain intact. Missing or malformed origin metadata and ambiguous credential-like defaults are preserved with a diagnostic containing counts only. Docker cannot distinguish an explicit value identical to an image default; Compose-managed services retain their explicit settings through Compose. The installed image platform is retained and platform-specific defaults are read when available. Update Container Updater first when changing base images.
+
+Aktualizacja standalone porównuje domyślne wartości starego obrazu, konfigurację kontenera i wartości docelowe. Zachowuje własne wartości, w tym PATH oraz puste wartości. Nieznane pochodzenie i niejednoznaczne wartości podobne do sekretów zachowuje z diagnostyką bez wartości. Docker nie rozróżnia jawnego ustawienia identycznego z domyślnym; usługi Compose używają konfiguracji Compose. Zachowana zostaje platforma zainstalowanego obrazu, a domyślne wartości właściwej architektury są odczytywane, gdy to możliwe. Przy zmianie obrazu bazowego zalecana jest wcześniejsza aktualizacja Updatera.
+
+Linux AMD64/ARM64 uses Wolfi, Python 3.12 and Docker Compose 5.8.1. Existing update, scheduling, rollback and data-volume behavior is retained. The separate zrok sidecar remains an unresolved security blocker.
+
+Obraz Linux AMD64/ARM64 korzysta z Wolfi, Pythona 3.12 oraz Docker Compose 5.8.1. Zachowano mechanizmy aktualizacji, harmonogramów, wycofania i wolumenów danych. Osobny obraz zrok pozostaje nierozwiązanym blokerem bezpieczeństwa.
+
+Linux amd64 / arm64 · `ghcr.io/hattimon/dcc-container-updater:1.1.10` · `latest`
+
 # DCC Container Updater 1.1.9
 
 Cinema Hub started with Docker Compose on Windows shows an update action in its container row. The local PowerShell procedure verifies an isolated copy of the existing SQLite database before deployment. The updater recognizes the pinned version on later scans.

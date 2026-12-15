@@ -74,7 +74,7 @@ jobs:
     needs: test
     if: github.ref == 'refs/heads/main' && needs.test.outputs.publish == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -110,7 +110,8 @@ jobs:
             type=sha
           labels: |
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
-      - name: Build and publish multi-architecture image
+      - name: Build multi-architecture candidate
+        id: candidate
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: apps/container-updater
@@ -118,7 +119,39 @@ jobs:
           platforms: linux/amd64,linux/arm64
           pull: true
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ghcr.io/hattimon/dcc-container-updater:candidate-${{ github.run_id }}-${{ github.run_attempt }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=container-updater
           cache-to: type=gha,mode=max,scope=container-updater
+      - name: Install release scanner
+        run: bash tools/ci/install-scanner.sh grype
+      - name: Audit and exercise the exact candidate by digest
+        env:
+          DIGEST: ${{ steps.candidate.outputs.digest }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash tools/ci/verify-published-candidate.sh updater "$DIGEST" "$VERSION" "$RUNNER_TEMP/release-evidence"
+      - name: Preserve release verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dcc-updater-release-evidence
+          path: ${{ runner.temp }}/release-evidence
+      - name: Promote the verified index without rebuilding
+        env:
+          DIGEST: ${{ steps.candidate.outputs.digest }}
+          STABLE_TAGS: ${{ steps.meta.outputs.tags }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          while IFS= read -r tag; do [[ -z "$tag" ]] || args+=(--tag "$tag"); done <<< "$STABLE_TAGS"
+          docker buildx imagetools create "${args[@]}" "ghcr.io/hattimon/dcc-container-updater@$DIGEST"
+          while IFS= read -r tag; do
+            [[ -z "$tag" ]] || [[ "$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$tag")" == "$DIGEST" ]]
+          done <<< "$STABLE_TAGS"
+      - name: Verify anonymous image access
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          docker logout ghcr.io
+          docker manifest inspect "ghcr.io/hattimon/dcc-container-updater:$VERSION" >/dev/null

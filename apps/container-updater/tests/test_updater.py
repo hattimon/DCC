@@ -1027,6 +1027,71 @@ class ContainerConfigurationTests(unittest.TestCase):
         self.assertEqual(config["command"], ["node", "custom-entry.mjs"])
         self.assertEqual(config["entrypoint"], custom_entrypoint)
 
+    def test_environment_migrates_defaults_and_keeps_user_values(self):
+        old = ["PATH=/old/bin", "PYTHONPATH=/old/lib", "VIRTUAL_ENV=/old", "MODE=old", "API_TOKEN=fixture"]
+        new = ["PATH=/new/bin", "PYTHONPATH=/new/lib", "MODE=new", "ADDED=new", "API_TOKEN=next"]
+        self.container.image = SimpleNamespace(attrs={"Config": {"Env": old}})
+        self.container.attrs["Config"]["Env"] = old + ["CUSTOM=a=b", "EMPTY=", "SECRET=synthetic"]
+        with self.assertLogs("updater", "WARNING") as logs:
+            config = self.service._create_config(self.container, "example/service:2", target_image_config={"Env": new})
+        self.assertEqual(config["environment"], ["API_TOKEN=fixture", "CUSTOM=a=b", "EMPTY=", "SECRET=synthetic"])
+        self.assertNotIn("fixture", " ".join(logs.output))
+        self.assertNotIn("synthetic", " ".join(logs.output))
+        self.container.attrs["Config"]["Env"][0] = "PATH=/custom/bin:/old/bin"
+        with self.assertLogs("updater", "WARNING"):
+            config = self.service._create_config(self.container, "example/service:2", target_image_config={"Env": new})
+        self.assertIn("PATH=/custom/bin:/old/bin", config["environment"])
+
+    def test_environment_uncertain_metadata_preserves_raw_configuration(self):
+        current = ["PATH=/old", "DUPLICATE=one", "DUPLICATE=two", "EMPTY="]
+        self.container.attrs["Config"]["Env"] = current
+        self.container.image = SimpleNamespace(attrs={"Config": {"Env": ["PATH=/old"]}})
+        with self.assertLogs("updater", "WARNING"):
+            config = self.service._create_config(self.container, "example/service:2", target_image_config={"Env": ["PATH=/new"]})
+        self.assertEqual(config["environment"], current)
+        self.container.image = SimpleNamespace(attrs={"Config": {}})
+        with self.assertLogs("updater", "WARNING"):
+            config = self.service._create_config(self.container, "example/service:2", target_image_config={"Env": ["PATH=/new"]})
+        self.assertEqual(config["environment"], current)
+
+    def test_platform_specific_old_image_defaults_are_selected_from_exact_manifest(self):
+        manifest = 'sha256:' + 'a' * 64
+        image_id = 'sha256:' + 'b' * 64
+        self.container.attrs['ImageManifestDescriptor'] = {'digest': manifest, 'platform': {'os': 'linux', 'architecture': 'arm64', 'variant': 'v8'}}
+        self.container.attrs['Config']['Env'] = ['ARCH_SETTING=old-arm', 'CUSTOM=keep']
+        self.container.image = SimpleNamespace(id=image_id, attrs={'Id': image_id, 'Os': 'linux', 'Architecture': 'amd64', 'Config': {'Env': ['ARCH_SETTING=old-amd']}})
+        api = self.service.client.api
+        api._url = Mock(return_value='image-inspect')
+        api._get = Mock(return_value='response')
+        api._result = Mock(return_value={'Id': manifest, 'Os': 'linux', 'Architecture': 'arm64', 'Config': {'Env': ['ARCH_SETTING=old-arm']}})
+        with self.assertLogs('updater', 'WARNING'):
+            config = self.service._create_config(self.container, 'example/service:2', target_image_config={'Env': ['ARCH_SETTING=new-arm']})
+        self.assertEqual(config['environment'], ['CUSTOM=keep'])
+        api._get.assert_called_once_with('image-inspect', params={'platform': json.dumps({'os': 'linux', 'architecture': 'arm64', 'variant': 'v8'})})
+        api._result.return_value['Id'] = 'sha256:' + 'c' * 64
+        with self.assertLogs('updater', 'WARNING'):
+            config = self.service._create_config(self.container, 'example/service:2', target_image_config={'Env': ['ARCH_SETTING=new-arm']})
+        self.assertEqual(config['environment'], ['ARCH_SETTING=old-arm', 'CUSTOM=keep'])
+
+    def test_missing_target_environment_metadata_preserves_existing_values(self):
+        current = ['PATH=/old', 'CUSTOM=keep']
+        self.container.attrs['Config']['Env'] = current
+        self.container.image = SimpleNamespace(attrs={'Config': {'Env': ['PATH=/old']}})
+        with self.assertLogs('updater', 'WARNING'):
+            config = self.service._create_config(self.container, 'example/service:2', target_image_config={})
+        self.assertEqual(config['environment'], current)
+
+    def test_inherited_process_defaults_change_and_custom_settings_stay(self):
+        old = {"User": "1000", "WorkingDir": "/old", "Healthcheck": {"Test": ["CMD", "old"]}, "StopSignal": "SIGTERM", "Env": []}
+        new = {"User": "1001", "WorkingDir": "/new", "Healthcheck": {"Test": ["CMD", "new"]}, "StopSignal": "SIGINT", "Env": []}
+        self.container.image = SimpleNamespace(attrs={"Config": old})
+        self.container.attrs["Config"].update(old)
+        result = self.service._create_config(self.container, "example/service:2", target_image_config=new)
+        self.assertEqual([result[k] for k in ("user", "working_dir", "healthcheck", "stop_signal")], [new[k] for k in ("User", "WorkingDir", "Healthcheck", "StopSignal")])
+        self.container.attrs["Config"].update(User="2000", WorkingDir="/custom", Healthcheck={"Test": ["NONE"]}, StopSignal="SIGQUIT")
+        result = self.service._create_config(self.container, "example/service:2", target_image_config=new)
+        self.assertEqual([result[k] for k in ("user", "working_dir", "healthcheck", "stop_signal")], ["2000", "/custom", {"Test": ["NONE"]}, "SIGQUIT"])
+
     def test_explicit_update_instructions_change_only_declared_options(self):
         config = self.service._create_config(
             self.container,
