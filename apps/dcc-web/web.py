@@ -994,11 +994,20 @@ def create_app(config=None, backend_factory=None, terminal_factory=None):
             client=docker.DockerClient(base_url=p["endpoint"],tls=docker.tls.TLSConfig(client_cert=cert,ca_cert=credentials.get("tls_ca"),verify=True),timeout=30)
         module_name="dcc_shared_update_service"
         if module_name not in sys.modules:
+            updater_dir=str(ROOT/"apps/container-updater")
+            if updater_dir not in sys.path:
+                sys.path.insert(0,updater_dir)
             spec=importlib.util.spec_from_file_location(module_name,ROOT/"apps/container-updater/updater.py")
             module=importlib.util.module_from_spec(spec)
             sys.modules[module_name]=module
             spec.loader.exec_module(module)
-        return sys.modules[module_name].UpdateService(client,catalog_loader=catalogs.all),client
+        backup_dir=Path(state.directory)/"updater-backups"
+        return sys.modules[module_name].UpdateService(
+            client,
+            catalog_loader=catalogs.all,
+            external_orchestrator=True,
+            backup_directory=backup_dir,
+        ),client
 
     @app.post("/api/updates/<target>/<action>")
     def updates(target,action):

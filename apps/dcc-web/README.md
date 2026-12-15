@@ -1,6 +1,6 @@
-# DCC Web 0.3.8
+# DCC Web 0.3.9
 
-Web 0.3.8 uses Wolfi, Python 3.12 and updated Docker tooling while retaining existing application functionality. The separate zrok sidecar remains subject to an unresolved security audit. [Release notes](RELEASE_NOTES_0.3.8.md)
+Web 0.3.9 adds one-click safe updates for external DCC Container Updater installations with automatic WAL-verified `/data` backup and rollback, and moves the Python runtime and app files outside `/opt`. The separate zrok sidecar remains subject to an unresolved security audit. [Release notes](RELEASE_NOTES_0.3.9.md)
 
 Web 0.3.6 fixes Docker CLI argument quoting over SSH (including JSON views and container restart policies), adds a Windows PowerShell remote-shell choice, and uses that choice for Docker API operations over SSH. Existing Linux, Balena and SSH profiles default to the POSIX shell. In **Profiles**, select **Add profile → SSH**, supply the host, account, port, remote shell and credentials, then run **Check SSH** and **Check Docker** separately. [Profile configuration](docs/configuration.md).
 
@@ -48,7 +48,7 @@ For a fresh checkout, create a Python 3.12 environment and install `apps/dcc-web
 
 ## Install on Windows, macOS or Linux
 
-Download the [DCC Web source package](https://github.com/hattimon/DCC/releases/download/dcc-web-v0.3.8/DCC-Web-0.3.8-source.zip), extract it, and run the bundled installer from the extracted `DCC-Web-0.3.8` directory:
+Download the [DCC Web source package](https://github.com/hattimon/DCC/releases/download/dcc-web-v0.3.9/DCC-Web-0.3.9-source.zip), extract it, and run the bundled installer from the extracted `DCC-Web-0.3.9` directory:
 
 ```powershell
 py -3.12 apps/dcc-web/install.py

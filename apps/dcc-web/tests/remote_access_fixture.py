@@ -8,6 +8,7 @@ import sys
 import time
 import requests
 
+sys.path.insert(0, "/usr/local/share/dcc-web")
 sys.path.insert(0, "/opt/dcc")
 from remote_access import IMAGE, LABEL, RemoteAccess
 from state import State

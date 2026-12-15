@@ -1072,6 +1072,9 @@ class WebTests(unittest.TestCase):
             error = self.wait_failure(self.request('updates/fixture/check', {'confirmation': check}))
             self.assertEqual(error['error'], 'Registry unavailable')
         self.assertEqual(client.close.call_count, 4)
+        init_kwargs = module.UpdateService.call_args.kwargs
+        self.assertIs(init_kwargs.get('external_orchestrator'), True)
+        self.assertEqual(Path(init_kwargs.get('backup_directory')).name, 'updater-backups')
 
     def test_configuration_delegates_to_existing_updater_and_retains_environment(self):
         container=SimpleNamespace(attrs={'Config':{'Image':'demo:1','Env':['OLD=retained','CHANGE=old']}},image=SimpleNamespace(id='sha256:existing'))

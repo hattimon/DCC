@@ -307,6 +307,7 @@ def main():
             wait_for(project_ready, 'Original project panel did not respond on host loopback')
         if args.with_remote_access:
             code = """import sys
+sys.path.insert(0, "/usr/local/share/dcc-web")
 sys.path.insert(0, "/opt/dcc")
 from contextlib import closing
 from flask import Flask

@@ -1,9 +1,13 @@
+import io
+import sqlite3
 import sys
 import ast
+import tarfile
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -308,6 +312,274 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertFalse(scope['template_matches_container'](template,running))
         running.attrs['Config']['Image']=NEW_REFERENCE
         self.assertTrue(scope['template_matches_container'](template,running))
+
+    def test_external_orchestrator_updates_arm64_panel_with_empty_repodigests_opt_ro_and_backup(self):
+        arm_manifest = "sha256:" + "4" * 64
+        arm_config = "sha256:" + "5" * 64
+        arm_ref = f"ghcr.io/hattimon/dcc-container-updater@{arm_manifest}"
+        arm_old_image = SimpleNamespace(
+            id=OLD_ID,
+            attrs={
+                "Id": OLD_ID,
+                "Os": "linux",
+                "Architecture": "arm64",
+                "RepoTags": ["ghcr.io/hattimon/dcc-container-updater:latest"],
+                "RepoDigests": [],
+                "Config": {"Env": ["PATH=/usr/local/bin:/usr/bin:/bin"], "Cmd": ["gunicorn"], "Entrypoint": None},
+            },
+        )
+        arm_new_image = SimpleNamespace(
+            id=arm_config,
+            attrs={
+                "Id": arm_config,
+                "Os": "linux",
+                "Architecture": "arm64",
+                "RepoTags": [],
+                "RepoDigests": [arm_ref],
+                "Config": {"Env": ["PATH=/usr/local/lib/dcc-updater/venv/bin:/usr/local/bin:/usr/bin:/bin"], "Cmd": ["gunicorn"], "Entrypoint": None},
+            },
+        )
+        rpi_panel = SimpleNamespace(
+            id="rpi119panel1234567890",
+            name="dcc-container-updater",
+            status="running",
+            image=arm_old_image,
+            attrs={
+                "Name": "/dcc-container-updater",
+                "Image": OLD_ID,
+                "State": {"Status": "running", "Health": {"Status": "healthy"}},
+                "Config": {
+                    "Image": SELF_IMAGE,
+                    "Labels": {"com.hattimon.dcc-updater": "true"},
+                    "Env": ["PATH=/usr/local/bin:/usr/bin:/bin"],
+                    "ExposedPorts": {"8788/tcp": {}},
+                    "Healthcheck": {"Test": ["CMD", "python", "-c", "print(1)"]},
+                },
+                "HostConfig": {
+                    "NetworkMode": "bridge",
+                    "PortBindings": {"8788/tcp": [{"HostIp": "", "HostPort": "8788"}]},
+                    "Binds": ["/var/run/docker.sock:/var/run/docker.sock", "/opt:/opt:ro"],
+                    "Mounts": [{"Type": "volume", "Source": "dcc_updater_data", "Target": "/data", "ReadOnly": False}],
+                },
+                "Mounts": [
+                    {"Type": "volume", "Name": "dcc_updater_data", "Destination": "/data", "RW": True},
+                    {"Type": "bind", "Source": "/opt", "Destination": "/opt", "RW": False},
+                    {"Type": "bind", "Source": "/var/run/docker.sock", "Destination": "/var/run/docker.sock", "RW": True},
+                ],
+                "NetworkSettings": {"Networks": {"bridge": {}}, "Ports": {"8788/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8788"}]}},
+            },
+            stop=Mock(),
+            rename=Mock(),
+            start=Mock(),
+            remove=Mock(),
+            get_archive=Mock(side_effect=lambda _path: ([self._tar_bytes({"data/schedule.json": b'{"enabled": false}'})], {"name": "data"})),
+        )
+        replacement = SimpleNamespace(
+            id="rpi1111panel9876543210",
+            name="dcc-container-updater",
+            status="running",
+            image=arm_new_image,
+            attrs={
+                **rpi_panel.attrs,
+                "Image": arm_config,
+                "Config": {**rpi_panel.attrs["Config"], "Image": arm_ref},
+                "State": {"Status": "running", "Health": {"Status": "healthy"}},
+            },
+            start=Mock(),
+            stop=Mock(),
+            remove=Mock(),
+            reload=Mock(),
+        )
+        client = MagicMock()
+        client.info.return_value = {"Driver": "overlay2", "DriverStatus": []}
+        client.containers.list.return_value = [rpi_panel]
+        client.containers.get.side_effect = lambda cid: replacement if cid == replacement.id else rpi_panel
+        client.images.get.side_effect = lambda ref: arm_new_image if ref in {arm_ref, arm_config} else arm_old_image
+        client.api.create_container_config.side_effect = lambda **kw: kw
+        client.api.create_container_from_config.return_value = {"Id": replacement.id}
+
+        # Internal updater service MUST continue blocking self-replacement via inspect_container/update_one.
+        internal = UpdateService(client, catalog_loader=lambda: [])
+        internal_scan = internal.inspect_container(rpi_panel, [], all_containers=[rpi_panel])
+        self.assertFalse(internal_scan["supported"])
+        with self.assertRaisesRegex(RuntimeError, "Aktualizacja samego panelu"):
+            internal.update_one(rpi_panel, arm_ref)
+
+        # External orchestrator (DCC Web) checks, backs up /data, preserves /opt:ro, updates and verifies current state.
+        from image_identity import Platform, PlatformImage
+        from updater import RegistryComparison
+        target_platform = Platform("linux", "arm64")
+        avail_cmp = RegistryComparison(True, "Porównano digest obrazu z rejestrem.", PlatformImage(arm_manifest, arm_config, target_platform), arm_config, arm_manifest)
+        current_cmp = RegistryComparison(False, "Porównano digest obrazu z rejestrem.", PlatformImage(arm_manifest, arm_config, target_platform), arm_config, arm_manifest)
+        with tempfile.TemporaryDirectory() as tmp:
+            backup_dir = Path(tmp) / "updater-backups"
+            external = UpdateService(client, catalog_loader=lambda: [], external_orchestrator=True, backup_directory=backup_dir)
+            with patch.object(external, "_compare_registry_image", return_value=avail_cmp):
+                checked = external.inspect_container(rpi_panel, [], all_containers=[rpi_panel])
+                self.assertTrue(checked["update_available"], checked)
+                self.assertTrue(checked["supported"], checked)
+                self.assertFalse(checked["auto_update_supported"])
+                self.assertEqual(checked["target_image"], arm_ref)
+                applied = external.update_selected([rpi_panel.id])
+            self.assertEqual(len(applied), 1)
+            self.assertTrue(applied[0]["ok"], applied)
+            self.assertIn("Kopia danych:", applied[0]["result"])
+            backups = list(backup_dir.glob("dcc-updater-data-*.tar"))
+            self.assertEqual(len(backups), 1)
+            with tarfile.open(backups[0], "r:*") as arc:
+                self.assertIn("data/schedule.json", arc.getnames())
+            client.images.pull.assert_called_once_with(arm_ref)
+            created_cfg = client.api.create_container_from_config.call_args.args[0]
+            self.assertIn("/opt:/opt:ro", created_cfg["host_config"]["Binds"])
+            rpi_panel.stop.assert_called_once()
+            replacement.start.assert_called_once()
+            rpi_panel.remove.assert_called_once_with(v=False)
+
+            with patch.object(external, "_compare_registry_image", return_value=current_cmp):
+                post = external.inspect_container(replacement, [], all_containers=[replacement])
+            self.assertFalse(post["update_available"])
+            self.assertFalse(post["check_error"])
+            self.assertIn("aktualny", post["message"].lower())
+
+    def test_external_orchestrator_aborts_before_stop_if_backup_fails(self):
+        arm_ref = f"ghcr.io/hattimon/dcc-container-updater@sha256:{'4' * 64}"
+        self.container.attrs["Mounts"] = [
+            {"Type": "volume", "Name": "dcc_updater_data", "Destination": "/data", "RW": True},
+        ]
+        self.container.get_archive = Mock(side_effect=RuntimeError("archive read denied"))
+        self.container.rename = Mock()
+        self.client.api.create_container_config = Mock(return_value={})
+        self.new_image.attrs["Os"] = "linux"
+        self.new_image.attrs["Architecture"] = "arm64"
+        self.new_image.attrs["Config"] = {"Env": [], "Cmd": ["gunicorn"], "Entrypoint": None}
+        original_get = self.client.images.get
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            self.client.images, "get", side_effect=lambda ref: self.new_image if ref == arm_ref else original_get(ref)
+        ):
+            external = UpdateService(self.client, catalog_loader=lambda: [], external_orchestrator=True, backup_directory=Path(tmp))
+            with self.assertRaisesRegex(RuntimeError, "automatycznej kopii zapasowej /data"):
+                external.update_one(self.container, arm_ref, _image_already_pulled=True)
+        self.container.stop.assert_not_called()
+        self.container.rename.assert_not_called()
+
+    def test_missing_local_metadata_reports_distinct_diagnostic_from_registry_error(self):
+        from image_identity import Platform, PlatformImage
+        self.client.api.inspect_distribution = Mock(return_value={
+            "Descriptor": {"digest": "sha256:" + "8" * 64, "mediaType": "application/vnd.oci.image.index.v1+json"},
+            "Platforms": [{"os": "linux", "architecture": "arm64"}],
+        })
+        self.client.info = Mock(return_value={"Driver": "unknown-driver", "DriverStatus": []})
+        local = SimpleNamespace(id="sha256:" + "9" * 64, attrs={"Os": "linux", "Architecture": "arm64", "RepoDigests": []})
+        with patch("updater.RegistryDocuments.platform_image", return_value=PlatformImage("sha256:" + "a" * 64, "sha256:" + "b" * 64, Platform("linux", "arm64"))):
+            available, detail = self.service._registry_digest(SELF_IMAGE, local)
+        self.assertIsNone(available)
+        self.assertIn("RepoDigests", detail)
+        self.assertNotIn("Rejestr nie udostępnił", detail)
+
+    @staticmethod
+    def _tar_bytes(files: dict[str, bytes]) -> bytes:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as arc:
+            for name, payload in files.items():
+                info = tarfile.TarInfo(name=name)
+                info.size = len(payload)
+                arc.addfile(info, io.BytesIO(payload))
+        return buf.getvalue()
+
+    def test_external_orchestrator_verifies_sqlite_backup_with_active_uncheckpointed_wal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src_dir = Path(tmp) / "live"
+            src_dir.mkdir()
+            db_file = src_dir / "state.db"
+            conn = sqlite3.connect(str(db_file))
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA wal_autocheckpoint=0")
+                conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)")
+                conn.execute("INSERT INTO items (val) VALUES ('committed-in-wal-only')")
+                conn.commit()
+                wal_file = Path(f"{db_file}-wal")
+                self.assertTrue(wal_file.exists() and wal_file.stat().st_size > 0, "Expected active uncheckpointed WAL")
+                entries = {"data/state.db": db_file.read_bytes(), "data/state.db-wal": wal_file.read_bytes()}
+                shm_file = Path(f"{db_file}-shm")
+                if shm_file.exists():
+                    entries["data/state.db-shm"] = shm_file.read_bytes()
+                tar_payload = self._tar_bytes(entries)
+            finally:
+                conn.close()
+
+            backup_dir = Path(tmp) / "backups"
+            panel = SimpleNamespace(
+                id="walpanel1234567890",
+                attrs={"Mounts": [{"Destination": "/data", "Type": "volume", "Name": "dcc_updater_data"}]},
+                get_archive=Mock(return_value=([tar_payload], {"name": "data"})),
+            )
+            external = UpdateService(self.client, catalog_loader=lambda: [], external_orchestrator=True, backup_directory=backup_dir)
+            saved = external._backup_panel_data(panel)
+            self.assertIsNotNone(saved)
+            self.assertTrue(saved.is_file())
+
+            # Extract saved backup and prove the active WAL row is intact and passes integrity_check.
+            restore_dir = Path(tmp) / "restore"
+            restore_dir.mkdir()
+            with tarfile.open(saved, "r:*") as arc:
+                arc.extractall(restore_dir, filter="data")
+            check = sqlite3.connect(str(restore_dir / "data" / "state.db"))
+            try:
+                self.assertEqual(check.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+                self.assertEqual(check.execute("SELECT val FROM items").fetchall(), [("committed-in-wal-only",)])
+            finally:
+                check.close()
+
+    def test_external_orchestrator_rejects_corrupt_sqlite_backup_and_supports_online_snapshot_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1) Corrupt SQLite without online snapshot recovery -> MUST abort.
+            corrupt_tar = self._tar_bytes({"data/broken.db": b"SQLite format 3\x00" + b"\xff" * 4096})
+            backup_dir = Path(tmp) / "backups"
+            panel_no_exec = SimpleNamespace(
+                id="corruptpanel123456",
+                attrs={"Mounts": [{"Destination": "/data", "Type": "volume", "Name": "dcc_updater_data"}]},
+                get_archive=Mock(return_value=([corrupt_tar], {"name": "data"})),
+            )
+            external = UpdateService(self.client, catalog_loader=lambda: [], external_orchestrator=True, backup_directory=backup_dir)
+            with self.assertRaisesRegex(RuntimeError, "kopii zapasowej /data"):
+                external._backup_panel_data(panel_no_exec)
+            self.assertEqual(list(backup_dir.glob("dcc-updater-data-*.tar")), [])
+
+            # 2) Torn hot-copy + valid online SQLite Backup API snapshot -> recovers and strips stale WAL/SHM.
+            good_db = Path(tmp) / "good.db"
+            c = sqlite3.connect(str(good_db))
+            c.execute("CREATE TABLE ok (k TEXT)")
+            c.execute("INSERT INTO ok VALUES ('recovered')")
+            c.commit()
+            c.close()
+            import base64
+            encoded = base64.b64encode(good_db.read_bytes())
+            torn_tar = self._tar_bytes({
+                "data/broken.db": b"SQLite format 3\x00" + b"\xff" * 4096,
+                "data/broken.db-wal": b"stale-wal",
+            })
+            panel_with_exec = SimpleNamespace(
+                id="recoverpanel123456",
+                attrs={"Mounts": [{"Destination": "/data", "Type": "volume", "Name": "dcc_updater_data"}]},
+                get_archive=Mock(return_value=([torn_tar], {"name": "data"})),
+                exec_run=Mock(return_value=SimpleNamespace(exit_code=0, output=encoded)),
+            )
+            saved = external._backup_panel_data(panel_with_exec)
+            self.assertIsNotNone(saved)
+            with tarfile.open(saved, "r:*") as arc:
+                names = arc.getnames()
+                self.assertIn("data/broken.db", names)
+                self.assertNotIn("data/broken.db-wal", names)
+                restored = Path(tmp) / "restored-online"
+                restored.mkdir()
+                arc.extractall(restored, filter="data")
+            verify = sqlite3.connect(str(restored / "data" / "broken.db"))
+            try:
+                self.assertEqual(verify.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+                self.assertEqual(verify.execute("SELECT k FROM ok").fetchall(), [("recovered",)])
+            finally:
+                verify.close()
 
     def test_manual_container_update_cannot_enable_self_replacement(self):
         with self.assertRaisesRegex(RuntimeError, "samego panelu"):
