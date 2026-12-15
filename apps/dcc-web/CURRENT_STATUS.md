@@ -1,4 +1,6 @@
-# DCC Web 0.3.7
+# DCC Web 0.3.8
+
+DCC Web 0.3.8 migrates the runtime to Wolfi with Python 3.12, Docker CLI 29.10.2, Compose 5.8.1 and Wolfi Buildx. The independent zrok sidecar remains an open security blocker.
 
 DCC Web 0.3.7 expands log access-detail recognition, follows the newest log entry on refresh and delegates image selection and replacement to DCC Updater.
 

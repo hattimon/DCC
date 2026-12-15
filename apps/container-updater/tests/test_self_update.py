@@ -49,12 +49,14 @@ class SelfUpdateTests(unittest.TestCase):
             "RepoDigests": ["ghcr.io/hattimon/dcc-container-updater@sha256:old"],
             "Os": "linux",
             "Architecture": "arm64",
+            "Config": {"Env": []},
         })
         self.new_image = SimpleNamespace(id=NEW_ID, attrs={
             "RepoTags": [SELF_IMAGE],
             "RepoDigests": [NEW_REFERENCE],
             "Os": "linux",
             "Architecture": "arm64",
+            "Config": {"Env": []},
         })
 
         class Api:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import base64
 import json
+import logging
 import os
 import re
 import secrets
@@ -1626,6 +1627,43 @@ class UpdateService:
             results[-1].update(checked_at=time.time(), scan_pending=False)
         return results
 
+    @staticmethod
+    def _container_image_platform(container: Any) -> dict[str, str] | None:
+        descriptor = container.attrs.get("ImageManifestDescriptor") or {}
+        platform = descriptor.get("platform") if isinstance(descriptor, dict) else None
+        if not isinstance(platform, dict):
+            return None
+        result = {key: platform.get(key) for key in ("os", "architecture", "variant") if platform.get(key)}
+        if not all(key in result for key in ("os", "architecture")) or not all(
+            isinstance(value, str) and re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", value)
+            for value in result.values()
+        ):
+            return None
+        return result
+
+    def _image_config_for_platform(self, image: Any, platform: dict[str, str] | None,
+                                   expected_manifest: str | None = None) -> dict[str, Any]:
+        attrs = image.attrs
+        def matches(value: dict[str, Any]) -> bool:
+            variant = value.get("Variant")
+            # Docker image inspect can omit the default arm64/v8 variant.
+            if not variant and value.get("Architecture") == "arm64":
+                variant = "v8"
+            return (value.get("Os") == platform["os"] and value.get("Architecture") == platform["architecture"]
+                    and (not platform.get("variant") or variant == platform["variant"]))
+        if platform and (not matches(attrs) or (expected_manifest and attrs.get("Id") != expected_manifest)):
+            # Docker SDK 7.x does not expose the Engine's platform-specific inspect option.
+            # A manifest-list inspect without it can return the host architecture's defaults.
+            api = self.client.api
+            response = api._get(api._url("/images/{0}/json", image.id), params={"platform": json.dumps(platform)})
+            attrs = api._result(response, True)
+            if not isinstance(attrs, dict) or not matches(attrs) or (expected_manifest and attrs.get("Id") != expected_manifest):
+                raise RuntimeError("Docker did not return the selected image platform metadata.")
+        config = attrs.get("Config")
+        if not isinstance(config, dict):
+            raise RuntimeError("Docker did not return image configuration.")
+        return config
+
     def _create_config(
         self,
         container: Any,
@@ -1637,10 +1675,14 @@ class UpdateService:
         attrs = container.attrs
         config = attrs.get("Config") or {}
         old_image_config = {}
-        try:
-            old_image_config = (container.image.attrs.get("Config") or {})
-        except Exception:
-            pass
+        if target_image_config is not None:
+            try:
+                platform = self._container_image_platform(container)
+                descriptor = attrs.get("ImageManifestDescriptor") or {}
+                manifest = descriptor.get("digest") if platform and isinstance(descriptor, dict) else None
+                old_image_config = self._image_config_for_platform(container.image, platform, manifest)
+            except Exception:
+                pass
 
         def process_setting(field: str) -> Any:
             current = config.get(field)
@@ -1652,6 +1694,50 @@ class UpdateService:
             if normalize(current) == normalize(old_default):
                 return target_image_config.get(field)
             return current
+
+        def environment_setting() -> Any:
+            current = config.get("Env")
+            if target_image_config is None:
+                return current
+
+            def parse(values: Any) -> dict[str, str] | None:
+                if values is None:
+                    return {}
+                if not isinstance(values, list):
+                    return None
+                result = {}
+                for item in values:
+                    if not isinstance(item, str):
+                        return None
+                    key, separator, value = item.partition("=")
+                    if not separator or not key or key in result:
+                        return None
+                    result[key] = value
+                return result
+
+            runtime = parse(current)
+            old = parse(old_image_config.get("Env"))
+            new = parse(target_image_config.get("Env"))
+            logger = logging.getLogger(__name__)
+            if "Env" not in old_image_config or "Env" not in target_image_config or any(value is None for value in (runtime, old, new)):
+                logger.warning("Image environment origin uncertain; preserving existing environment overrides (values omitted).")
+                return current
+            # Docker records merged Env, not the original CLI arguments. Equal
+            # values are inferred image defaults; a deliberately identical
+            # override cannot be identified. Compose services use Compose itself.
+            # Preserve credential-like entries conservatively when equality is ambiguous.
+            sensitive = re.compile(r"(?:^|_)(?:PASSWORD|PASSWD|PASS|TOKEN|SECRET|CREDENTIALS?|APIKEY|API_KEY|PRIVATE_KEY)(?:_|$)", re.I)
+            inherited = {key for key, value in runtime.items()
+                         if key in old and old[key] == value and new.get(key) != value
+                         and not sensitive.search(key)}
+            ambiguous = sum(key in old and old[key] == value and new.get(key) != value
+                            and bool(sensitive.search(key)) for key, value in runtime.items())
+            if inherited or ambiguous:
+                logger.warning("Image environment migration: %d changed/removed defaults inferred, %d credential-like defaults preserved; identical explicit overrides cannot be distinguished (values omitted).",
+                               len(inherited), ambiguous)
+            # Docker merges omitted keys with target-image defaults. Explicit
+            # differences, empty values and user-only keys remain untouched.
+            return [item for item in (current or []) if item.partition("=")[0] not in inherited]
 
         host = copy.deepcopy(attrs.get("HostConfig") or {})
         for generated in ("ContainerIDFile", "Cgroup", "MaskedPaths", "ReadonlyPaths"):
@@ -1709,22 +1795,22 @@ class UpdateService:
             "image": target_image,
             "command": process_setting("Cmd"),
             "hostname": config.get("Hostname"),
-            "user": config.get("User"),
+            "user": process_setting("User"),
             "detach": True,
             "stdin_open": bool(config.get("OpenStdin")),
             "tty": bool(config.get("Tty")),
             "ports": config.get("ExposedPorts"),
-            "environment": config.get("Env"),
+            "environment": environment_setting(),
             "volumes": config.get("Volumes"),
             "network_disabled": bool(config.get("NetworkDisabled")),
             "entrypoint": process_setting("Entrypoint"),
-            "working_dir": config.get("WorkingDir"),
+            "working_dir": process_setting("WorkingDir"),
             "domainname": config.get("Domainname"),
             "host_config": host,
             "mac_address": config.get("MacAddress"),
             "labels": config.get("Labels"),
-            "stop_signal": config.get("StopSignal"),
-            "healthcheck": config.get("Healthcheck"),
+            "stop_signal": process_setting("StopSignal"),
+            "healthcheck": process_setting("Healthcheck"),
             "stop_timeout": config.get("StopTimeout"),
             "runtime": config.get("Runtime"),
         }
@@ -2018,13 +2104,13 @@ class UpdateService:
         # Validate and build the replacement config while the original is still running.
         raw_config = self._create_config(container, target_image, update_instructions)
         # Pull first: a registry or network failure leaves the running service untouched.
+        image_platform = self._container_image_platform(container)
+        platform_args = {"platform": "/".join(image_platform[key] for key in ("os", "architecture", "variant") if key in image_platform)} if image_platform else {}
         if not _image_already_pulled:
-            self._pull_image_with_retry(target_image)
+            self._pull_image_with_retry(target_image, **platform_args)
         try:
             target_image_object = self.client.images.get(target_image)
-            target_image_config = target_image_object.attrs.get("Config") or {}
-            if not isinstance(target_image_config, dict):
-                raise RuntimeError("Docker nie zwrócił konfiguracji obrazu docelowego.")
+            target_image_config = self._image_config_for_platform(target_image_object, image_platform)
         except Exception as exc:
             raise RuntimeError(
                 "Nie udało się odczytać domyślnych ustawień startowych nowego obrazu; stary kontener działa. "
@@ -2078,7 +2164,7 @@ class UpdateService:
                 network.disconnect(container)
                 disconnected.append((network, aliases))
 
-            created = self.client.api.create_container_from_config(raw_config, name=original_name)
+            created = self.client.api.create_container_from_config(raw_config, name=original_name, **platform_args)
             created_id = str(created.get("Id") or "")
             if not created_id or len(created_id) > 128:
                 raise RuntimeError("Docker nie zwrócił prawidłowego identyfikatora nowego kontenera.")

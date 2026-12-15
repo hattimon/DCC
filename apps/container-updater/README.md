@@ -2,6 +2,8 @@
 
 A separate DCC catalog app that scans a Docker host and updates only the containers selected in its web panel. It does not require a new DCC desktop release after the catalog entry and image have been published.
 
+Version 1.1.10 uses Wolfi, Python 3.12 and Compose 5.8.1. The separate zrok sidecar security audit remains unresolved.
+
 ## Install
 
 Install **DCC Container Updater** from the DCC application store. Open `http://<host-ip>:8788` (DCC may choose another host port if 8788 is occupied). The first-run administrator password is printed once in the container logs and can also be surfaced by DCC from those logs. Change it in the panel after signing in.
