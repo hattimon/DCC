@@ -292,6 +292,57 @@ def update_release_metadata(catalog_path: Path) -> tuple[int, int]:
     return checked, changed
 
 
+def verify_first_party_catalog_parity(catalog_path: Path, *, repo: str = "hattimon/DCC") -> list[str]:
+    """Verify first-party GHCR entries match published GitHub Releases and multi-arch GHCR tags."""
+    payload = json.loads(catalog_path.read_text(encoding="utf-8"))
+    apps = payload.get("apps", [])
+    validate_catalog_uniqueness(apps)
+    issues: list[str] = []
+    owner = repo.split("/", 1)[0].lower()
+    prefix = f"ghcr.io/{owner}/"
+    for app in apps:
+        if not isinstance(app, dict):
+            continue
+        name = str(app.get("name") or "<unnamed>")
+        image = str(app.get("image") or "").strip()
+        if app_repo(app).lower() != repo.lower() or not image.lower().startswith(prefix):
+            continue
+        pattern = str(app.get("release_tag_pattern") or "").strip()
+        if not pattern:
+            continue
+        expected_release, expected_url = latest_release(repo, pattern)
+        if not expected_release:
+            issues.append(f"{name}: no published GitHub Release matches {pattern}")
+            continue
+        catalog_release = str(app.get("latest_release") or "").strip()
+        catalog_url = str(app.get("latest_release_url") or "").strip()
+        if catalog_release != expected_release:
+            issues.append(f"{name}: latest_release is {catalog_release!r}, expected {expected_release!r}")
+        if expected_url and catalog_url != expected_url:
+            issues.append(f"{name}: latest_release_url is {catalog_url!r}, expected {expected_url!r}")
+        strategy = str(app.get("image_tag_from_release") or "").strip()
+        archs = list(app.get("archs") or [])
+        if strategy:
+            expected_image = image_for_release(image, expected_release, strategy)
+            if not expected_image:
+                issues.append(f"{name}: cannot derive image tag from {expected_release!r}")
+                continue
+            if image != expected_image:
+                issues.append(f"{name}: image is {image!r}, expected {expected_image!r}")
+            if archs and not registry_image_supports_architectures(expected_image, archs):
+                issues.append(f"{name}: GHCR image {expected_image} is missing required architectures {archs}")
+        else:
+            if archs and not registry_image_supports_architectures(image, archs):
+                issues.append(f"{name}: GHCR image {image} is missing required architectures {archs}")
+            version_match = re.search(r"([0-9]+\.[0-9]+\.[0-9]+)$", expected_release)
+            if version_match and archs:
+                repo_base = image.rsplit(":", 1)[0]
+                versioned_image = f"{repo_base}:{version_match.group(1)}"
+                if not registry_image_supports_architectures(versioned_image, archs):
+                    issues.append(f"{name}: GHCR image {versioned_image} is missing required architectures {archs}")
+    return issues
+
+
 def load_existing_candidates(path: Path) -> dict[str, dict[str, Any]]:
     if not path.exists():
         return {}
@@ -364,6 +415,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--skip-metadata", action="store_true")
     parser.add_argument("--discover", action="store_true")
     parser.add_argument("--discover-limit", type=int, default=30)
+    parser.add_argument("--verify-first-party", action="store_true")
     return parser.parse_args()
 
 
@@ -373,6 +425,13 @@ def main() -> int:
     if not args.skip_metadata:
         checked, changed = update_release_metadata(catalog_path)
         print(f"release metadata: checked={checked} changed={changed}")
+    if args.verify_first_party:
+        issues = verify_first_party_catalog_parity(catalog_path)
+        if issues:
+            for issue in issues:
+                print(f"PARITY ERROR: {issue}", file=sys.stderr)
+            return 1
+        print("first-party catalog parity: OK")
     if args.discover:
         total, new = discover_candidates(catalog_path, Path(args.candidates), max(1, args.discover_limit))
         print(f"discovery candidates: total={total} new={new}")
