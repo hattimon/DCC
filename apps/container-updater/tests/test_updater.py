@@ -12,6 +12,13 @@ from urllib.error import URLError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from image_identity import Platform, PlatformImage
+
+OLD_DIGEST = "sha256:" + "a" * 64
+NEW_DIGEST = "sha256:" + "b" * 64
+INDEX_DIGEST = "sha256:" + "c" * 64
+ARM64_TARGET = PlatformImage(NEW_DIGEST, "sha256:" + "d" * 64, Platform("linux", "arm64"))
+
 from updater import (DCC_REMOTE_STOP_REQUIRED, DCC_REMOTE_UPDATE_LABEL, UpdateService,
                      compare_versions, friendly_registry_error, image_reference, load_catalog, normalized_repository, version_tuple)
 
@@ -390,7 +397,7 @@ class ContainerSafetyTests(unittest.TestCase):
     def test_digest_only_config_uses_a_unique_local_tag_for_registry_checks(self):
         local_image = SimpleNamespace(attrs={
             "RepoTags": ["ghcr.io/example/rss-bridge:latest"],
-            "RepoDigests": ["ghcr.io/example/rss-bridge@sha256:old"],
+            "RepoDigests": ["ghcr.io/example/rss-bridge@" + OLD_DIGEST],
             "Os": "linux",
             "Architecture": "arm64",
         })
@@ -403,7 +410,7 @@ class ContainerSafetyTests(unittest.TestCase):
                         "os": "linux",
                         "architecture": "arm64",
                     }],
-                    "Descriptor": {"digest": "sha256:new"},
+                    "Descriptor": {"digest": NEW_DIGEST},
                 }
 
         api = Api()
@@ -412,8 +419,10 @@ class ContainerSafetyTests(unittest.TestCase):
         container = self._container(
             Config={"Image": "sha256:container-image", "Labels": {}},
             Image="sha256:container-image",
+            ImageManifestDescriptor={"digest": OLD_DIGEST, "platform": {"os": "linux", "architecture": "arm64"}},
         )
-        result = service.inspect_container(container, [])
+        with patch("updater.RegistryDocuments.platform_image", return_value=ARM64_TARGET):
+            result = service.inspect_container(container, [])
         self.assertTrue(result["update_available"])
         self.assertEqual(result["target_image"], "ghcr.io/example/rss-bridge:latest")
         self.assertEqual(api.asserted_image, "ghcr.io/example/rss-bridge:latest")
@@ -422,7 +431,7 @@ class ContainerSafetyTests(unittest.TestCase):
         image = "ghcr.io/hattimon/cinema-hub:1.3.8"
         local_image = SimpleNamespace(attrs={
             "RepoTags": [image],
-            "RepoDigests": ["ghcr.io/hattimon/cinema-hub@sha256:local"],
+            "RepoDigests": ["ghcr.io/hattimon/cinema-hub@" + OLD_DIGEST],
             "Os": "linux",
             "Architecture": "arm64",
         })
@@ -434,7 +443,7 @@ class ContainerSafetyTests(unittest.TestCase):
                         "os": "linux",
                         "architecture": "arm64",
                     }],
-                    "Descriptor": {"digest": "sha256:local"},
+                    "Descriptor": {"digest": OLD_DIGEST},
                 }
 
         container = self._container(
@@ -506,7 +515,7 @@ class RegistryRetryTests(unittest.TestCase):
                         "os": "linux",
                         "architecture": "arm64",
                     }],
-                    "Descriptor": {"digest": "sha256:new"},
+                    "Descriptor": {"digest": NEW_DIGEST},
                 }
 
         api = Api()
@@ -514,9 +523,10 @@ class RegistryRetryTests(unittest.TestCase):
         image = SimpleNamespace(attrs={
             "Os": "linux",
             "Architecture": "arm64",
-            "RepoDigests": ["cloudflare/cloudflared@sha256:old"],
+            "RepoDigests": ["cloudflare/cloudflared@" + OLD_DIGEST],
+            "Descriptor": {"digest": OLD_DIGEST, "mediaType": "application/vnd.oci.image.manifest.v1+json"},
         })
-        with patch("updater.time.sleep") as sleep:
+        with patch("updater.time.sleep") as sleep, patch("updater.RegistryDocuments.platform_image", return_value=ARM64_TARGET):
             available, message = service._registry_digest("cloudflare/cloudflared:latest", image)
         self.assertTrue(available)
         self.assertIn("Porównano", message)
@@ -536,7 +546,7 @@ class RegistryRetryTests(unittest.TestCase):
         with patch("updater.time.sleep"):
             available, message = service._registry_digest(
                 "cloudflare/cloudflared:latest",
-                SimpleNamespace(attrs={"RepoDigests": ["cloudflare/cloudflared@sha256:old"]}),
+                SimpleNamespace(attrs={"RepoDigests": ["cloudflare/cloudflared@" + OLD_DIGEST]}),
             )
         self.assertIsNone(available)
         self.assertIn("timeout TLS", message)
@@ -556,14 +566,14 @@ class RegistryRetryTests(unittest.TestCase):
                         "os": "linux",
                         "architecture": "amd64",
                     }],
-                    "Descriptor": {"digest": "sha256:index"},
+                    "Descriptor": {"digest": INDEX_DIGEST},
                 }
 
         service = UpdateService(SimpleNamespace(api=Api()))
         available, message = service._registry_digest(
             "example/service:latest",
             SimpleNamespace(attrs={
-                "Os": "linux", "Architecture": "arm64", "RepoDigests": ["example/service@sha256:old"],
+                "Os": "linux", "Architecture": "arm64", "RepoDigests": ["example/service@" + OLD_DIGEST],
             }),
         )
         self.assertIsNone(available)
@@ -574,7 +584,7 @@ class RegistryRetryTests(unittest.TestCase):
         class Api:
             def inspect_distribution(self, _image):
                 return {
-                    "Descriptor": {"digest": "sha256:index"},
+                    "Descriptor": {"digest": INDEX_DIGEST},
                     "Platforms": [
                         {"os": "linux", "architecture": "amd64"},
                         {"os": "linux", "architecture": "arm64", "variant": "v8"},
@@ -587,7 +597,7 @@ class RegistryRetryTests(unittest.TestCase):
             "example/service:latest",
             SimpleNamespace(attrs={
                 "Os": "linux", "Architecture": "arm64",
-                "RepoDigests": ["example/service@sha256:index"],
+                "RepoDigests": ["example/service@" + INDEX_DIGEST],
             }),
         )
         self.assertIs(available, False)
@@ -597,7 +607,7 @@ class RegistryRetryTests(unittest.TestCase):
         class Api:
             def inspect_distribution(self, _image):
                 return {
-                    "Descriptor": {"digest": "sha256:index"},
+                    "Descriptor": {"digest": INDEX_DIGEST},
                     "Platforms": [{"os": "unknown", "architecture": "unknown"}],
                 }
 
@@ -606,7 +616,7 @@ class RegistryRetryTests(unittest.TestCase):
             "example/service:latest",
             SimpleNamespace(attrs={
                 "Os": "linux", "Architecture": "arm64",
-                "RepoDigests": ["example/service@sha256:index"],
+                "RepoDigests": ["example/service@" + INDEX_DIGEST],
             }),
         )
         self.assertIs(available, False)
@@ -615,19 +625,20 @@ class RegistryRetryTests(unittest.TestCase):
         class Api:
             def inspect_distribution(self, _image):
                 return {
-                    "Descriptor": {"digest": "sha256:index"},
+                    "Descriptor": {"digest": INDEX_DIGEST},
                     "Platforms": [{"os": "linux", "architecture": "arm64"}],
                 }
 
         service = UpdateService(SimpleNamespace(api=Api()))
+        cache = {}
         for arch, expected in (("arm64", False), ("amd64", None)):
             with self.subTest(architecture=arch):
                 available, _message = service._registry_digest(
                     "example/service:latest",
                     SimpleNamespace(attrs={
                         "Os": "linux", "Architecture": arch,
-                        "RepoDigests": ["example/service@sha256:index"],
-                    }),
+                        "RepoDigests": ["example/service@" + INDEX_DIGEST],
+                    }), distributions=cache,
                 )
                 self.assertIs(available, expected)
 

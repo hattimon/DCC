@@ -14,6 +14,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault('DCC_UPDATER_DATA', tempfile.mkdtemp(prefix='dcc-schedule-auth-tests-'))
 
+from image_identity import Platform, PlatformImage
 from scheduler import DEFAULT_CONFIG
 from updater import UpdateService
 from web import create_app
@@ -25,6 +26,7 @@ class ScheduledRegistryAuthTests(unittest.TestCase):
         self.app = create_app(self.temp.name, print_credentials=False)
         self.container = SimpleNamespace(id='n8n-id', name='n8n', attrs={
             'Image': 'sha256:old',
+            'ImageManifestDescriptor': {'digest': 'sha256:' + 'a' * 64},
             'Config': {'Image': 'n8nio/n8n:latest', 'Labels': {}},
             'HostConfig': {'NetworkMode': 'bridge'},
             'NetworkSettings': {'Networks': {'bridge': {}}},
@@ -51,9 +53,14 @@ class ScheduledRegistryAuthTests(unittest.TestCase):
             'State': {'Status': 'running'},
             'Mounts': [{'Type': 'bind', 'Source': '/', 'Destination': '/host', 'RW': False}],
         })
+        metadata = patch("updater.RegistryDocuments.platform_image", return_value=PlatformImage(
+            "sha256:" + "b" * 64, "sha256:" + "c" * 64, Platform("linux", "arm64"),
+        ))
+        metadata.start()
+        self.addCleanup(metadata.stop)
         self.docker = SimpleNamespace(
             api=SimpleNamespace(inspect_distribution=Mock(return_value={
-                'Descriptor': {'digest': 'sha256:new'},
+                'Descriptor': {'digest': 'sha256:' + 'b' * 64},
                 'Platforms': [{'os': 'linux', 'architecture': 'arm64'}],
             })),
             images=SimpleNamespace(get=Mock(return_value=image), pull=Mock()),

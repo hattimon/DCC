@@ -59,6 +59,32 @@ class ReportTests(unittest.TestCase):
         self.store.resolve_panel('sha256:new')
         self.assertEqual(ReportStore(self.path).snapshot()['entries'][0]['status'],'success')
 
+    def test_rollback_persists_digest_across_restart_and_report_rotation(self):
+        failed = "sha256:" + "a" * 64
+        new = "sha256:" + "b" * 64
+        self.store.panel_started("candidate", failed)
+        previous = ReportStore(self.path)
+        result = previous.panel_check({
+            "checked": False, "update_available": False, "current_image_id": "original",
+            "helper_failure": {"image": "candidate", "digest": failed, "message": "Rollback"},
+        })
+        self.assertFalse(result.get("update_pending"))
+        for index in range(201):
+            previous.append("scan", "success", updated=index)
+        restored = ReportStore(self.path)
+        for _ in range(5):
+            result = restored.panel_check({"checked": True, "update_available": True, "target_digest": failed})
+            self.assertTrue(result["retry_required"])
+        self.assertEqual(restored.snapshot(issues_only=True)["total"], 1)
+        self.assertFalse(restored.panel_check({"update_available": True, "target_digest": new}).get("retry_required"))
+
+    def test_failed_handoff_write_leaves_no_pending_operation(self):
+        with patch.object(self.store, "_write", side_effect=OSError("disk full")):
+            with self.assertRaises(RuntimeError):
+                self.store.panel_started("candidate", "sha256:" + "a" * 64)
+        self.assertFalse(self.store.panel_pending())
+        self.assertTrue(self.store.snapshot()["storage_error"])
+
     def test_corrupt_history_is_preserved(self):
         self.path.write_text('{invalid',encoding='utf-8')
         store=ReportStore(self.path)

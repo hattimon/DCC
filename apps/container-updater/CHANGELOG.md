@@ -1,3 +1,11 @@
+# DCC Container Updater 1.1.11
+
+Fix startup when an installation mounts /opt read-only. Check the image for the running platform on Docker's classic and containerd stores. Preserve panel data across replacement and persist failed update digests so refreshes and schedules do not retry them automatically.
+
+Naprawiono start z montowaniem /opt do odczytu. Panel sprawdza obraz właściwej architektury w magazynach Docker classic i containerd. Dane pozostają w istniejących montowaniach, a zapis nieudanego digestu wstrzymuje automatyczne ponowienie po odświeżeniu lub restarcie.
+
+[Procedura aktualizacji i odzyskiwania z 1.1.9 oraz 1.1.10](UPGRADE_1.1.11.pl.md)
+
 # DCC Container Updater 1.1.10
 
 Standalone updates now compare the old image defaults with inspected container environment and the target defaults. Custom values (including PATH and empty values) remain intact. Missing or malformed origin metadata and ambiguous credential-like defaults are preserved with a diagnostic containing counts only. Docker cannot distinguish an explicit value identical to an image default; Compose-managed services retain their explicit settings through Compose. The installed image platform is retained and platform-specific defaults are read when available. Update Container Updater first when changing base images.

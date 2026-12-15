@@ -30,6 +30,7 @@ from registry_access import RegistryAccessStore
 from compose_manager import SafeComposeManager
 from compose_config import ComposeBlocked
 from cinema_windows import export_script as export_windows_cinema_script
+from image_identity import sha256
 from file_storage import atomic_write as _atomic_write
 
 UPDATER_VERSION = Path(__file__).with_name("VERSION").read_text(encoding="utf-8").strip()
@@ -42,6 +43,7 @@ class JobManager:
         self.instance = secrets.token_urlsafe(12)
         self.on_complete = on_complete
         self.mutation_guard = None
+        self.panel_guard = None
         self._history: dict[str, dict[str, Any]] = {}
         self._state: dict[str, Any] = {"id": None, "instance": self.instance, "kind": None, "status": "idle", "progress": "", "results": []}
 
@@ -54,11 +56,13 @@ class JobManager:
 
     def start(self, kind: str, work: Callable[[Callable[[str], None]], Any]) -> tuple[bool, dict[str, Any]]:
         with self._lock:
-            if (self.mutation_guard and kind in {'update', 'auto_update', 'self_update', 'schedule', 'compose_execute'}
-                    and self.mutation_guard()):
-                return False, {**self.snapshot(), 'error': 'compose_admin_intervention'}
             if self._state["status"] in {"queued", "running"}:
                 return False, self.snapshot()
+            if kind in {'update', 'auto_update', 'self_update', 'schedule', 'compose_execute', 'compose_schedule'}:
+                if self.panel_guard and self.panel_guard():
+                    return False, {**self.snapshot(), 'error': 'Trwa aktualizacja panelu.'}
+                if kind != 'compose_schedule' and self.mutation_guard and self.mutation_guard():
+                    return False, {**self.snapshot(), 'error': 'compose_admin_intervention'}
             if self._state["id"]:
                 self._history[self._state["id"]] = self.snapshot()
                 if len(self._history) > 20:
@@ -288,7 +292,6 @@ def create_app(
         "scheduled": startup_auto_updates or startup_self_update,
         "auto_updates_pending": startup_auto_updates,
         "awaiting_panel_decision": False,
-        "panel_update_started": False,
     }
     scan_cache_lock = threading.RLock()
     scan_cache_path = data_path / "last_scan.json"
@@ -351,6 +354,17 @@ def create_app(
     app.extensions['dcc_updater_compose'] = compose_manager
     manager.mutation_guard = compose_manager.store.requires_intervention
 
+    def panel_handoff_pending(now: float | None = None) -> bool:
+        if not report_store.panel_pending():
+            return False
+        try:
+            status = get_service().panel_update_status()
+            return bool(report_store.panel_check(status, now=now).get("update_pending"))
+        except Exception:
+            return True
+
+    manager.panel_guard = panel_handoff_pending
+
     def annotate_auto_update_state(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
         enabled = auto_update_store.snapshot()
         for item in results:
@@ -385,9 +399,8 @@ def create_app(
 
         if startup_self_update and not skip_panel_check:
             try:
-                self_update = service.check_self_update(progress)
-                report_store.resolve_panel(self_update.get("current_image_id"))
-                if self_update.get("update_available"):
+                self_update = report_store.panel_check(service.check_self_update(progress))
+                if self_update.get("update_available") and not (self_update.get("retry_required") or self_update.get("update_pending")):
                     with startup_lock:
                         startup_state["awaiting_panel_decision"] = True
                     progress("Dostępna aktualizacja panelu. Otwórz panel i wybierz Aktualizuj albo Nie teraz.")
@@ -473,9 +486,12 @@ def create_app(
             if pending["phase"] != "awaiting_restart":
                 schedule_store.finish("error", "Poprzednie wykonanie harmonogramu zostało przerwane; nie ponowiono zmian kontenerów.")
                 return {"updates": [], "ok": False, "message": schedule_store.snapshot()["last_run"]["message"]}
+            previous = report_store.panel_attempt(pending.get("expected_image"))
+            if previous and previous.get("status") == "error":
+                schedule_store.finish("error", previous["message"])
+                return {"updates": [], "ok": False, "message": previous["message"]}
             if now >= pending.get("deadline", 0):
                 schedule_store.finish("error", "Panel nie zakończył aktualizacji w terminie. Kontenerów nie zaktualizowano.")
-                report_store.resolve_panel(failed_message=schedule_store.snapshot()["last_run"]["message"])
                 return {"updates": [], "ok": False, "message": schedule_store.snapshot()["last_run"]["message"]}
             service = get_service()
             panel = service._find_self_container()
@@ -495,20 +511,25 @@ def create_app(
         config = pending["config"]
         try:
             if config["panel_first"] and pending["phase"] == "running":
-                checked = service.check_self_update(progress)
+                checked = report_store.panel_check(service.check_self_update(progress))
+                if checked.get("retry_required") or checked.get("update_pending"):
+                    raise RuntimeError(checked.get("message") or "Poprzednia aktualizacja panelu wymaga decyzji użytkownika.")
                 if not checked.get("checked"):
                     raise RuntimeError(checked.get("message") or "Nie udało się sprawdzić wersji panelu; harmonogram wstrzymany.")
                 if checked.get("update_available"):
                     if not checked.get("supported"):
                         raise RuntimeError(checked.get("message") or "Aktualizacja panelu jest zablokowana; kontenerów nie zaktualizowano.")
-                    def prepare(image):
+                    def prepare(image, digest=None):
+                        report_store.panel_started(image, digest)
                         schedule_store.phase("awaiting_restart", manager.instance, expected_image=image, deadline=time.time() + 600)
-                        report_store.panel_started(image)
-                    result = service.start_self_update(progress, prepare_restart=prepare)
+                    result = service.start_self_update(
+                        progress, prepare_restart=prepare, expected_digest=checked.get("target_digest"),
+                        authorize=report_store.panel_check,
+                    )
                     if result.get("started"):
-                        with startup_lock:
-                            startup_state["panel_update_started"] = True
                         return result
+                    if result.get("handoff_failed"):
+                        report_store.resolve_panel(failed_message=result.get("message"), digest=result.get("target_digest"))
                     if result.get("update_available") or not result.get("checked"):
                         raise RuntimeError(result.get("message") or "Aktualizacja panelu nie powiodła się; kontenery pozostają bez zmian.")
             schedule_store.phase("containers", manager.instance)
@@ -547,11 +568,12 @@ def create_app(
         except Exception as exc:
             message = str(exc) if isinstance(exc, (RuntimeError, ValueError)) else f"Harmonogram zatrzymany ({type(exc).__name__})."
             schedule_store.finish("error", message[:3000])
-            report_store.resolve_panel(failed_message=message)
             return {"updates": [], "message": message, "ok": False}
 
     def scheduler_tick(now: float | None = None) -> bool:
         moment = time.time() if now is None else now
+        if panel_handoff_pending(moment):
+            return False
         if not schedule_store.due(manager.instance, moment):
             if compose_manager.store.due(moment):
                 started, _state = manager.start('compose_schedule', lambda progress: compose_manager.run_due(moment, progress))
@@ -1003,15 +1025,13 @@ def create_app(
             selected = list(dict.fromkeys(value.strip() for value in selected))
         defer_panel_update = payload.get("defer_panel_update") is True
         with startup_lock:
-            if startup_state["panel_update_started"]:
-                return jsonify({"error": "Trwa aktualizacja panelu. Poczekaj na jego ponowne uruchomienie."}), 409
             if startup_state["awaiting_panel_decision"] and not defer_panel_update:
                 return jsonify({"error": "Najpierw wybierz Aktualizuj panel albo Nie teraz."}), 409
 
         def work(progress):
+            if panel_handoff_pending():
+                raise RuntimeError("Trwa aktualizacja panelu. Poczekaj na jego ponowne uruchomienie.")
             with startup_lock:
-                if startup_state["panel_update_started"]:
-                    raise RuntimeError("Trwa aktualizacja panelu. Poczekaj na jego ponowne uruchomienie.")
                 if startup_state["awaiting_panel_decision"] and not defer_panel_update:
                     raise RuntimeError("Najpierw wybierz Aktualizuj panel albo Nie teraz.")
                 startup_state["awaiting_panel_decision"] = False
@@ -1033,9 +1053,9 @@ def create_app(
             with startup_lock:
                 startup_state["scheduled"] = False
                 startup_state["awaiting_panel_decision"] = False
-            result = get_service().check_self_update(progress)
+            result = report_store.panel_check(get_service().check_self_update(progress))
             with startup_lock:
-                startup_state["awaiting_panel_decision"] = bool(result.get("update_available"))
+                startup_state["awaiting_panel_decision"] = bool(result.get("update_available") and not (result.get("retry_required") or result.get("update_pending")))
             progress(result.get("message", "Sprawdzanie aktualizacji panelu zakończone."))
             return result
 
@@ -1044,13 +1064,23 @@ def create_app(
 
     @app.post("/api/self-update")
     def update_self():
+        payload = request.get_json(silent=True)
+        if payload is None:
+            payload = {}
+        if not isinstance(payload, dict):
+            return jsonify({"error": "Nieprawidłowe żądanie aktualizacji panelu."}), 400
+        digest = payload.get("target_digest")
+        retry = payload.get("retry", False)
+        if (digest is not None and not sha256(digest)) or type(retry) is not bool or (retry and not digest):
+            return jsonify({"error": "Nieprawidłowy digest aktualizacji panelu."}), 400
+
         def work(progress):
-            result = get_service().start_self_update(progress, prepare_restart=report_store.panel_started)
-            if not result.get("started") and result.get("update_available"):
-                report_store.resolve_panel(failed_message=result.get("message"))
+            result = get_service().start_self_update(
+                progress, prepare_restart=report_store.panel_started, expected_digest=digest,
+                authorize=report_store.panel_check, retry=retry,
+            )
             with startup_lock:
                 startup_state["awaiting_panel_decision"] = False
-                startup_state["panel_update_started"] = bool(result.get("started"))
             progress(result.get("message", "Aktualizacja panelu zakończona."))
             return result
 

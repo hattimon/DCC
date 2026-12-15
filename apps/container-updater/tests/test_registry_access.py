@@ -71,13 +71,13 @@ class RegistryTests(unittest.TestCase):
         calls=[]
         def inspect(image,**kwargs):
             calls.append(('inspect',image,kwargs))
-            return {'Descriptor':{'digest':'sha256:new'},'Platforms':[{'os':'linux','architecture':'arm64'}]}
+            return {'Descriptor':{'digest':'sha256:' + 'a' * 64},'Platforms':[{'os':'linux','architecture':'arm64'}]}
         def pull(image,**kwargs):calls.append(('pull',image,kwargs))
         self.store.change('ghcr.io','save','user','SECRET')
         service=UpdateService(SimpleNamespace(api=SimpleNamespace(inspect_distribution=inspect),images=SimpleNamespace(pull=pull)),
                               registry_auth_loader=self.store.for_image)
-        local=SimpleNamespace(attrs={'Os':'linux','Architecture':'arm64','RepoDigests':['ghcr.io/example/app@sha256:old']})
-        self.assertTrue(service._registry_digest('ghcr.io/example/app:latest',local)[0])
+        local=SimpleNamespace(attrs={'Os':'linux','Architecture':'arm64','RepoDigests':['ghcr.io/example/app@sha256:' + 'a' * 64]})
+        self.assertIs(service._registry_digest('ghcr.io/example/app:latest',local)[0], False)
         service._pull_image_with_retry('ghcr.io/example/app:latest')
         service._pull_image_with_retry('nginx:latest')
         self.assertEqual(calls[0][2]['auth_config']['password'],'SECRET')
