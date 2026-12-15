@@ -93,6 +93,7 @@ jobs:
       contents: write
       packages: write
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -126,7 +127,8 @@ jobs:
             org.opencontainers.image.title=DCC Web
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
             org.opencontainers.image.source=https://github.com/hattimon/DCC/tree/${{ github.ref_name }}/apps/dcc-web
-      - name: Build and publish Linux amd64 and arm64
+      - name: Build Linux amd64 and arm64 candidate
+        id: candidate
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
@@ -134,10 +136,36 @@ jobs:
           platforms: linux/amd64,linux/arm64
           pull: true
           push: true
-          tags: ${{ steps.metadata.outputs.tags }}
+          tags: ghcr.io/hattimon/dcc-web:candidate-${{ github.run_id }}-${{ github.run_attempt }}
           labels: ${{ steps.metadata.outputs.labels }}
           cache-from: type=gha,scope=dcc-web
           cache-to: type=gha,mode=max,scope=dcc-web
+      - name: Install release scanner
+        run: bash tools/ci/install-scanner.sh grype
+      - name: Audit and exercise the exact candidate by digest
+        env:
+          DIGEST: ${{ steps.candidate.outputs.digest }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash tools/ci/verify-published-candidate.sh web "$DIGEST" "$VERSION" "$RUNNER_TEMP/release-evidence"
+      - name: Preserve release verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dcc-web-release-evidence
+          path: ${{ runner.temp }}/release-evidence
+      - name: Promote the verified index without rebuilding
+        env:
+          DIGEST: ${{ steps.candidate.outputs.digest }}
+          STABLE_TAGS: ${{ steps.metadata.outputs.tags }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          while IFS= read -r tag; do [[ -z "$tag" ]] || args+=(--tag "$tag"); done <<< "$STABLE_TAGS"
+          docker buildx imagetools create "${args[@]}" "ghcr.io/hattimon/dcc-web@$DIGEST"
+          while IFS= read -r tag; do
+            [[ -z "$tag" ]] || [[ "$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$tag")" == "$DIGEST" ]]
+          done <<< "$STABLE_TAGS"
       - name: Verify anonymous image access
         run: |
           # The source label links this package to the public repository, so GHCR inherits its visibility.
