@@ -75,7 +75,7 @@ class Platform:
 
 @dataclass(frozen=True)
 class PlatformImage:
-    manifest: str
+    manifest: str | None
     config: str | None
     platform: Platform
 

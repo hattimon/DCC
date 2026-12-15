@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import requests
+from docker.errors import ImageNotFound
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -124,6 +125,63 @@ class RegistryIdentityTests(unittest.TestCase):
         checked, message = self.service._registry_digest(REPO, self.local(self.arm, "arm64"))
         self.assertIsNone(checked)
         self.assertIn("nie pasuje", message)
+
+    def test_http_registry_falls_back_to_immutable_daemon_pull(self):
+        registry = "registry.local:5000/example/service"
+        self.inspect.side_effect = None
+        self.inspect.return_value = {"Descriptor": self.root, "Platforms": [self.arm["platform"], self.amd["platform"]]}
+        self.get.side_effect = requests.exceptions.SSLError("HTTPS requested from an HTTP-only registry")
+        cached_index = self.local(self.root, "amd64")
+        images = self.service.client.images = Mock()
+        images.get.side_effect = [ImageNotFound("uncached"), cached_index, cached_index]
+        api = self.service.client.api
+        api._url = Mock(return_value="local image inspection")
+        api._get = Mock()
+        api._result = Mock(return_value={
+            "Id": self.arm["digest"], "Descriptor": self.arm, "Os": "linux", "Architecture": "arm64",
+        })
+        auth = {"username": "reader", "password": "test-registry-token"}
+        self.service.registry_auth_loader = lambda _image: auth
+
+        old_arm = self.image("arm64", variant="v8", rev="previous")
+        old = self.local(old_arm, "arm64")
+        result = self.service._compare_registry_image(registry + ":stable", old, self.running(old_arm))
+        self.assertIs(result.available, True)
+        self.assertEqual(result.reference_digest, self.arm["digest"])
+        self.assertIs(self.service._registry_digest(registry + ":stable", old, self.running(self.arm))[0], False)
+
+        pinned = f"{registry}@{self.root['digest']}"
+        images.pull.assert_called_once_with(pinned, platform="linux/arm64/v8", auth_config=auth)
+        api._url.assert_called_with("/images/{0}/json", pinned)
+        self.assertEqual(json.loads(api._get.call_args.kwargs["params"]["platform"]), self.arm["platform"])
+
+    def test_daemon_only_ca_compares_classic_config_separately_from_pull_reference(self):
+        self.inspect.side_effect = None
+        self.inspect.return_value = {"Descriptor": self.root, "Platforms": [self.arm["platform"]]}
+        self.get.side_effect = requests.exceptions.SSLError("certificate signed by a private CA")
+        config = json.loads(self.payloads[self.arm["digest"]])["config"]["digest"]
+        platform = {"Os": "linux", "Architecture": "arm64"}
+        image = SimpleNamespace(id="sha256:" + "f" * 64, attrs=platform)
+        self.service.client.info = lambda: {"Driver": "overlay2"}
+        images = self.service.client.images = Mock()
+        images.get.return_value = SimpleNamespace(attrs={**platform, "Id": config})
+
+        result = self.service._compare_registry_image(REPO, image)
+        self.assertIs(result.available, True)
+        self.assertEqual(result.target_digest, config)
+        self.assertEqual(result.reference_digest, self.root["digest"])
+        image.id = config
+        self.assertIs(self.service._registry_digest(REPO, image)[0], False)
+        images.pull.assert_not_called()
+
+    def test_daemon_fallback_requires_a_unique_matching_platform(self):
+        self.inspect.side_effect = None
+        self.inspect.return_value = {"Descriptor": self.root, "Platforms": [self.arm["platform"]] * 2}
+        self.get.side_effect = requests.exceptions.ConnectionError("HTTPS transport unavailable")
+        images = self.service.client.images = Mock()
+        self.assertIsNone(self.service._registry_digest(REPO, self.local(self.arm, "arm64"))[0])
+        images.get.assert_not_called()
+        images.pull.assert_not_called()
 
     def test_multiple_arm64_candidates_are_unknown(self):
         another = self.image("arm64", variant="v8", rev="second")

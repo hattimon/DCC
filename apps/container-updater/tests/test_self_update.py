@@ -179,6 +179,24 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertEqual(kwargs["labels"][SELF_UPDATE_HELPER_LABEL], "true")
         self.assertEqual(kwargs["volumes"]["/var/run/docker.sock"]["bind"], "/var/run/docker.sock")
 
+    def test_classic_daemon_fallback_pins_registry_digest_and_records_config_id(self):
+        from requests.exceptions import SSLError
+
+        self.container.attrs.pop("ImageManifestDescriptor")
+        self.client.info = lambda: {"Driver": "vfs"}
+        self.client.api.inspect_distribution = lambda _image: {
+            "Platforms": [{"os": "linux", "architecture": "arm64"}],
+            "Descriptor": {"digest": NEW_DIGEST, "mediaType": "application/vnd.oci.image.index.v1+json"},
+        }
+        self.new_image.attrs["Id"] = NEW_ID
+        prepare = Mock()
+        with patch("updater.RegistryDocuments.platform_image", side_effect=SSLError("private CA")):
+            result = self.service.start_self_update(prepare_restart=prepare, expected_digest=NEW_ID)
+
+        self.assertTrue(result["started"])
+        self.assertEqual(self.client.images.pulls, [NEW_REFERENCE])
+        prepare.assert_called_once_with(NEW_ID, NEW_ID)
+
     def test_current_image_does_not_launch_a_helper_or_pull(self):
         self.client.api.inspect_distribution = lambda _image: {
             "Platforms": [

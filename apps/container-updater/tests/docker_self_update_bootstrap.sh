@@ -38,6 +38,8 @@ for stage in good broken; do
 done
 docker tag dcc-updater-qa:good "$local_registry/hattimon/dcc-identity-fixture:stable"
 docker push "$local_registry/hattimon/dcc-identity-fixture:stable"
+docker tag dcc-updater-qa:broken "$local_registry/hattimon/dcc-identity-fixture:changed"
+docker push "$local_registry/hattimon/dcc-identity-fixture:changed"
 
 docker run --name dcc-qa-driver --network host --add-host ghcr.io:127.0.0.1 \
     -v /var/run/docker.sock:/var/run/docker.sock -v /qa:/qa:ro \

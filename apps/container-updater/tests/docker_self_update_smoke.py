@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import time
 import uuid
@@ -200,6 +201,23 @@ def manual_update(client, panel, pinned):
     return healthy_panel(client, panel.id)
 
 
+def check_registry_with_only_daemon_ca(panel, container):
+    check = """import json, sys, docker, requests
+from updater import UpdateService
+try:
+    requests.get("https://ghcr.io/v2/", timeout=5).raise_for_status()
+except requests.exceptions.SSLError:
+    pass
+else:
+    raise AssertionError("The panel trusts the test CA independently of Docker")
+client = docker.from_env(timeout=180)
+service = UpdateService(client, catalog_loader=lambda: [])
+print(json.dumps(service.inspect_container(client.containers.get(sys.argv[1]), [])))"""
+    result = panel.exec_run(["python", "-c", check, container.id], environment={"REQUESTS_CA_BUNDLE": ""})
+    assert result.exit_code == 0, result.output.decode(errors="replace")
+    return json.loads(result.output)
+
+
 def expect_current(session):
     for _ in range(3):
         result = job(session, "/api/self-update/check")
@@ -313,6 +331,15 @@ def main():
         assert not result["containers"][0]["check_error"], result
         assert client.containers.get(monitor.id).attrs["State"]["Running"]
         print("PASS independent tagged service after index-only change", flush=True)
+
+        installed = client.images.get(fixture_ref).id
+        result = check_registry_with_only_daemon_ca(restored, monitor)
+        assert not result["update_available"] and not result["check_error"], result
+        retag(FIXTURE, "stable", descriptor(FIXTURE, "changed", arch), "platform-changed")
+        result = check_registry_with_only_daemon_ca(restored, monitor)
+        assert result["update_available"] and not result["check_error"], result
+        assert client.images.get(fixture_ref).id == installed
+        print("PASS registry with a CA trusted only by the daemon", flush=True)
 
         retag(REPOSITORY, "latest", good, "same-installed-manifest")
         expect_current(session)

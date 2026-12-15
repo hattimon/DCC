@@ -18,6 +18,10 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
+from docker.errors import NotFound
+from requests.exceptions import ConnectionError as RegistryConnectionError
+from requests.exceptions import Timeout as RegistryTimeout
+
 from image_identity import INDEX_TYPES, MANIFEST_TYPES, ImageMetadataError, Platform, PlatformImage, RegistryDocuments, sha256
 
 
@@ -187,6 +191,8 @@ class RegistryComparison:
     available: bool | None
     detail: str
     target: PlatformImage | None = None
+    target_digest: str | None = None
+    reference_digest: str | None = None
 
 
 @dataclass
@@ -491,7 +497,8 @@ class UpdateService:
         available, detail = comparison.available, comparison.detail
         target = comparison.target
         outcome.update(
-            target_digest=target.manifest if target else None,
+            target_digest=comparison.target_digest,
+            target_reference_digest=comparison.reference_digest,
             target_platform=str(target.platform) if target else None,
         )
         if available is True:
@@ -555,7 +562,8 @@ class UpdateService:
             return {**checked, "started": False, "message": "Obraz w rejestrze zmienił się. Sprawdź aktualizację ponownie."}
         if active or checked.get("update_pending"):
             return {**checked, "started": False, "message": "Aktualizacja panelu już trwa."}
-        if not checked.get("update_available") or not checked.get("supported", True) or not target_digest:
+        reference_digest = sha256(checked.get("target_reference_digest"))
+        if not checked.get("update_available") or not checked.get("supported", True) or not (target_digest and reference_digest):
             return {**checked, "started": False}
         if checked.get("retry_required") or failure.get("digest") == target_digest:
             if not retry or expected_digest != target_digest:
@@ -570,7 +578,7 @@ class UpdateService:
                 "message": "Nie można uruchomić bezpiecznej podmiany: w kontenerze panelu nie znaleziono montowania /var/run/docker.sock.",
             }
 
-        pinned_reference = f"{normalized_repository(SELF_IMAGE)}@{target_digest}"
+        pinned_reference = f"{normalized_repository(SELF_IMAGE)}@{reference_digest}"
         helper = None
         start_requested = False
         try:
@@ -1434,10 +1442,10 @@ class UpdateService:
                     return RegistryComparison(None, unknown)
                 if distributions is not None:
                     distributions[image] = distribution
-                platforms = {
+                platforms = [
                     value for item in (distribution.get("Platforms") or [])
                     if (value := Platform.from_metadata(item))
-                }
+                ]
                 if platform and platforms and not any(platform.matches(item, exact=False) for item in platforms):
                     names = ", ".join(sorted({str(item) for item in platforms}))
                     return RegistryComparison(
@@ -1448,27 +1456,40 @@ class UpdateService:
                 if not platform:
                     return RegistryComparison(None, unknown)
 
-                compatible = {item for item in platforms if platform.matches(item)}
+                compatible = [item for item in platforms if platform.matches(item)]
+                config_id = None
                 if manifest and root.get("mediaType") in MANIFEST_TYPES and len(compatible) == 1:
                     # For a single manifest the Engine already read the platform
                     # from its config, including for Engine-configured mirrors.
-                    target = PlatformImage(remote_digest, None, next(iter(compatible)))
+                    target = PlatformImage(remote_digest, None, compatible[0])
                 else:
-                    target = RegistryDocuments(repository, auth).platform_image(root, platform)
-                # A child manifest can appear directly as a RepoDigest. A
-                # non-matching RepoDigest may instead refer to an entire index.
-                if target.manifest in known_digests:
+                    try:
+                        target = RegistryDocuments(repository, auth).platform_image(root, platform)
+                    except (RegistryConnectionError, RegistryTimeout):
+                        if pin or len(compatible) != 1 or root.get("mediaType") not in INDEX_TYPES | MANIFEST_TYPES:
+                            raise
+                        config_id = self._classic_config_id(getattr(local_image, "id", None), descriptor)
+                        if not (manifest or config_id):
+                            return RegistryComparison(None, unknown)
+                        target = self._registry_platform_through_daemon(repository, root, compatible[0])
+
+                # Equality with an opaque RepoDigest can confirm a match. Its
+                # absence, or inequality with an index, is never an update signal.
+                if target.manifest and target.manifest in known_digests:
                     return RegistryComparison(False, matched, target)
-                if manifest:
-                    available = manifest != target.manifest
-                else:
-                    config_id = self._classic_config_id(local_image, descriptor)
+                if manifest and target.manifest:
+                    running_digest, target_digest = manifest, target.manifest
+                elif target.config:
+                    config_id = config_id or self._classic_config_id(getattr(local_image, "id", None), descriptor)
                     if not config_id:
-                        return RegistryComparison(None, unknown, target)
-                    available = config_id != target.config
+                        return RegistryComparison(None, unknown)
+                    running_digest, target_digest = config_id, target.config
+                else:
+                    return RegistryComparison(None, unknown)
+                available = running_digest != target_digest
                 if pin and available:
                     return RegistryComparison(None, "Uruchomiony obraz nie odpowiada przypiętemu digestowi.", target)
-                return RegistryComparison(available, matched, target)
+                return RegistryComparison(available, matched, target, target_digest, target.manifest or remote_digest)
             except ImageMetadataError as exc:
                 if distributions is not None:
                     distributions.pop(image, None)
@@ -1482,7 +1503,43 @@ class UpdateService:
                 return RegistryComparison(None, friendly_registry_error(exc, "Sprawdzanie rejestru"))
         return RegistryComparison(None, unknown)
 
-    def _classic_config_id(self, local_image: Any, descriptor: dict) -> str | None:
+    def _registry_platform_through_daemon(self, repository: str, root: dict, platform: Platform) -> PlatformImage:
+        # Docker already resolved the immutable registry descriptor. Reuse its
+        # cached platform when possible, and delegate any pull to its own trust
+        # and transport settings without moving a tag.
+        reference = f"{repository}@{root['digest']}"
+        try:
+            attrs = self._cached_platform_metadata(reference, platform)
+        except NotFound:
+            self._pull_image_with_retry(reference, platform=str(platform))
+            attrs = self._cached_platform_metadata(reference, platform)
+
+        descriptor = attrs.get("Descriptor") or {}
+        actual = Platform.from_metadata(descriptor.get("platform")) or Platform.from_metadata(attrs)
+        if actual and platform.matches(actual):
+            manifest = sha256(descriptor.get("digest")) if descriptor.get("mediaType") in MANIFEST_TYPES else None
+            if manifest:
+                return PlatformImage(manifest, None, actual)
+            config = self._classic_config_id(attrs.get("Id"), descriptor)
+            if config:
+                # The classic store exposes the config ID for the requested image.
+                # Only a single-manifest root is also a platform manifest.
+                manifest = root["digest"] if root.get("mediaType") in MANIFEST_TYPES else None
+                return PlatformImage(manifest, config, actual)
+        raise ImageMetadataError("Docker nie udostępnił porównywalnego digestu dla wymaganej platformy.")
+
+    def _cached_platform_metadata(self, reference: str, platform: Platform) -> dict:
+        attrs = self.client.images.get(reference).attrs
+        if (attrs.get("Descriptor") or {}).get("mediaType") in INDEX_TYPES:
+            spec = {"os": platform.os, "architecture": platform.architecture}
+            if platform.variant:
+                spec["variant"] = platform.variant
+            if platform.os_version:
+                spec["os.version"] = platform.os_version
+            return self._inspect_image_for_platform(reference, spec)
+        return attrs
+
+    def _classic_config_id(self, image_id: Any, descriptor: dict) -> str | None:
         # Docker's classic store identifies images by config ID. The containerd
         # store returns a manifest or index ID even when RepoDigests is empty.
         if descriptor:
@@ -1494,7 +1551,7 @@ class UpdateService:
             return None
         if ["driver-type", "io.containerd.snapshotter.v1"] in (info.get("DriverStatus") or []):
             return None
-        return sha256(getattr(local_image, "id", None))
+        return sha256(image_id)
 
     def _registry_digest(
         self, image: str, local_image: Any, container: Any = None,
@@ -1827,17 +1884,20 @@ class UpdateService:
             return (value.get("Os") == platform["os"] and value.get("Architecture") == platform["architecture"]
                     and (not platform.get("variant") or variant == platform["variant"]))
         if platform and (not matches(attrs) or (expected_manifest and attrs.get("Id") != expected_manifest)):
-            # Docker SDK 7.x does not expose the Engine's platform-specific inspect option.
-            # A manifest-list inspect without it can return the host architecture's defaults.
-            api = self.client.api
-            response = api._get(api._url("/images/{0}/json", image.id), params={"platform": json.dumps(platform)})
-            attrs = api._result(response, True)
+            attrs = self._inspect_image_for_platform(image.id, platform)
             if not isinstance(attrs, dict) or not matches(attrs) or (expected_manifest and attrs.get("Id") != expected_manifest):
                 raise RuntimeError("Docker did not return the selected image platform metadata.")
         config = attrs.get("Config")
         if not isinstance(config, dict):
             raise RuntimeError("Docker did not return image configuration.")
         return config
+
+    def _inspect_image_for_platform(self, reference: str, platform: dict[str, str]) -> dict:
+        # Docker SDK 7.x does not expose the Engine's platform-specific inspect
+        # option. Generic index inspection can return the host defaults.
+        api = self.client.api
+        response = api._get(api._url("/images/{0}/json", reference), params={"platform": json.dumps(platform)})
+        return api._result(response, True)
 
     def _create_config(
         self,
