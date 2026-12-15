@@ -33,7 +33,7 @@ def main():
         if panel_started:
             try:
                 managed = docker("exec", "--user", "10001:10001", name, "python", "-c",
-                                 "import sys;sys.path.insert(0,'/opt/dcc');from flask import Flask;from state import State;from remote_access import RemoteAccess;print(RemoteAccess(Flask(__name__),State('/data')).name)")
+                                 "import sys;sys.path.insert(0,'/usr/local/share/dcc-web');from flask import Flask;from state import State;from remote_access import RemoteAccess;print(RemoteAccess(Flask(__name__),State('/data')).name)")
                 docker("rm", "-f", managed)
             except RuntimeError:
                 pass

@@ -9,7 +9,9 @@ import logging
 import os
 import re
 import secrets
+import sqlite3
 import subprocess
+import tarfile
 import tempfile
 import time
 import urllib.request
@@ -2386,8 +2388,169 @@ class UpdateService:
         )
         return result
 
+    @staticmethod
+    def _is_sqlite_file(path: Path) -> bool:
+        if not path.is_file():
+            return False
+        try:
+            with path.open("rb") as handle:
+                header = handle.read(16)
+        except OSError:
+            return False
+        if header == b"SQLite format 3\x00":
+            return True
+        return path.suffix.lower() in {".db", ".sqlite", ".sqlite3"} and path.stat().st_size > 0
+
+    @staticmethod
+    def _verify_sqlite_copy(db_path: Path, verified_dir: Path) -> None:
+        """Verify SQLite integrity (including active WAL replay) on an isolated copy."""
+        clean_copy = verified_dir / f"verified-{secrets.token_hex(6)}.sqlite"
+        src = None
+        dst = None
+        check = None
+        try:
+            src = sqlite3.connect(str(db_path), timeout=5.0)
+            dst = sqlite3.connect(str(clean_copy), timeout=5.0)
+            src.backup(dst)
+            dst.commit()
+            dst.close()
+            dst = None
+            src.close()
+            src = None
+            check = sqlite3.connect(f"file:{clean_copy}?mode=ro", uri=True, timeout=5.0)
+            rows = check.execute("PRAGMA integrity_check").fetchall()
+            if rows != [("ok",)]:
+                summary = "; ".join(str(row[0]) for row in rows[:3])
+                raise RuntimeError(f"SQLite integrity_check failed for {db_path.name}: {summary}")
+        except sqlite3.DatabaseError as exc:
+            raise RuntimeError(f"SQLite backup verification failed for {db_path.name}: {exc}") from exc
+        finally:
+            for conn in (check, dst, src):
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+
+    @staticmethod
+    def _online_sqlite_snapshot(container: Any, container_path: str, destination: Path) -> bool:
+        """Use Python's SQLite online backup API inside a running container when available."""
+        exec_run = getattr(container, "exec_run", None)
+        if not callable(exec_run):
+            return False
+        script = (
+            "import base64, os, sqlite3, sys, tempfile; "
+            "src_path = sys.argv[1]; "
+            "fd, tmp = tempfile.mkstemp(suffix='.sqlite'); os.close(fd); "
+            "src = sqlite3.connect(src_path, timeout=10.0); "
+            "dst = sqlite3.connect(tmp, timeout=10.0); "
+            "src.backup(dst); dst.commit(); dst.close(); src.close(); "
+            "data = open(tmp, 'rb').read(); os.unlink(tmp); "
+            "sys.stdout.buffer.write(base64.b64encode(data))"
+        )
+        try:
+            res = exec_run(["python", "-c", script, container_path])
+        except Exception:
+            return False
+        exit_code = getattr(res, "exit_code", None)
+        output = getattr(res, "output", b"")
+        if exit_code != 0 or not output:
+            return False
+        try:
+            raw = base64.b64decode(output, validate=True)
+        except Exception:
+            return False
+        if not raw.startswith(b"SQLite format 3\x00"):
+            return False
+        destination.write_bytes(raw)
+        return True
+
+    def _verify_and_finalize_backup_tar(self, container: Any, tar_path: Path) -> None:
+        """Validate tar structure and prove SQLite integrity (including active WAL)."""
+        with tempfile.TemporaryDirectory(prefix="dcc-backup-verify-") as tmp:
+            root = Path(tmp) / "extracted"
+            verified_dir = Path(tmp) / "verified"
+            root.mkdir()
+            verified_dir.mkdir()
+            extracted_files: list[tuple[str, Path]] = []
+            try:
+                with tarfile.open(tar_path, "r:*") as archive:
+                    members = archive.getmembers()
+                    if not members:
+                        raise RuntimeError("Archiwum kopii katalogu /data jest puste.")
+                    for member in members:
+                        if not member.isfile():
+                            continue
+                        rel = PurePosixPath(member.name.lstrip("/"))
+                        if not rel.parts or ".." in rel.parts:
+                            raise RuntimeError(f"Nieprawidłowa ścieżka w archiwum kopii: {member.name}")
+                        dest = root.joinpath(*rel.parts)
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        src_stream = archive.extractfile(member)
+                        if src_stream is None:
+                            continue
+                        with src_stream, dest.open("wb") as out:
+                            while True:
+                                block = src_stream.read(65536)
+                                if not block:
+                                    break
+                                out.write(block)
+                        extracted_files.append((rel.as_posix(), dest))
+            except tarfile.TarError as exc:
+                raise RuntimeError(f"Archiwum kopii /data jest uszkodzone: {exc}") from exc
+
+            if not extracted_files:
+                raise RuntimeError("Archiwum kopii katalogu /data nie zawiera żadnych plików.")
+
+            replacements: dict[str, Path] = {}
+            drop_members: set[str] = set()
+            for rel_name, file_path in extracted_files:
+                if file_path.name.endswith(("-wal", "-shm", "-journal")):
+                    continue
+                if not self._is_sqlite_file(file_path):
+                    continue
+                try:
+                    self._verify_sqlite_copy(file_path, verified_dir)
+                except RuntimeError:
+                    # Live hot-copy may have captured a torn active WAL. Attempt an online
+                    # SQLite Backup API snapshot and verify it strictly before accepting.
+                    container_db = "/" + rel_name.lstrip("/")
+                    snap_path = verified_dir / f"online-{secrets.token_hex(6)}.sqlite"
+                    if not self._online_sqlite_snapshot(container, container_db, snap_path):
+                        raise
+                    self._verify_sqlite_copy(snap_path, verified_dir)
+                    replacements[rel_name] = snap_path
+                    drop_members.add(f"{rel_name}-wal")
+                    drop_members.add(f"{rel_name}-shm")
+
+            if replacements:
+                rebuilt = tar_path.with_suffix(".rebuilt.tar")
+                try:
+                    with tarfile.open(tar_path, "r:*") as old_arc, tarfile.open(rebuilt, "w") as new_arc:
+                        for member in old_arc.getmembers():
+                            rel_key = PurePosixPath(member.name.lstrip("/")).as_posix()
+                            if rel_key in drop_members:
+                                continue
+                            if rel_key in replacements:
+                                snap = replacements[rel_key]
+                                info = tarfile.TarInfo(name=member.name)
+                                info.size = snap.stat().st_size
+                                info.mode = member.mode or 0o600
+                                with snap.open("rb") as fh:
+                                    new_arc.addfile(info, fh)
+                            elif member.isfile():
+                                src_f = old_arc.extractfile(member)
+                                if src_f is not None:
+                                    with src_f:
+                                        new_arc.addfile(member, src_f)
+                            else:
+                                new_arc.addfile(member)
+                    rebuilt.replace(tar_path)
+                finally:
+                    rebuilt.unlink(missing_ok=True)
+
     def _backup_panel_data(self, container: Any) -> Path | None:
-        """Archive /data from DCC Container Updater before external replacement."""
+        """Archive /data from DCC Container Updater and verify consistency before replacement."""
         if not self.backup_directory:
             return None
         mounts = container.attrs.get("Mounts") or []
@@ -2412,6 +2575,7 @@ class UpdateService:
                     handle.write(chunk)
             if written == 0:
                 raise RuntimeError("Archiwum kopii katalogu /data jest puste.")
+            self._verify_and_finalize_backup_tar(container, temp_path)
             try:
                 os.chmod(temp_path, 0o600)
             except OSError:

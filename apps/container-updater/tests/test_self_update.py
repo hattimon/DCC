@@ -1,5 +1,8 @@
+import io
+import sqlite3
 import sys
 import ast
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -369,7 +372,7 @@ class SelfUpdateTests(unittest.TestCase):
             rename=Mock(),
             start=Mock(),
             remove=Mock(),
-            get_archive=Mock(return_value=([b"tar-header-bytes", b"panel-data"], {"name": "data"})),
+            get_archive=Mock(side_effect=lambda _path: ([self._tar_bytes({"data/schedule.json": b'{"enabled": false}'})], {"name": "data"})),
         )
         replacement = SimpleNamespace(
             id="rpi1111panel9876543210",
@@ -423,7 +426,8 @@ class SelfUpdateTests(unittest.TestCase):
             self.assertIn("Kopia danych:", applied[0]["result"])
             backups = list(backup_dir.glob("dcc-updater-data-*.tar"))
             self.assertEqual(len(backups), 1)
-            self.assertEqual(backups[0].read_bytes(), b"tar-header-bytespanel-data")
+            with tarfile.open(backups[0], "r:*") as arc:
+                self.assertIn("data/schedule.json", arc.getnames())
             client.images.pull.assert_called_once_with(arm_ref)
             created_cfg = client.api.create_container_from_config.call_args.args[0]
             self.assertIn("/opt:/opt:ro", created_cfg["host_config"]["Binds"])
@@ -471,6 +475,111 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertIsNone(available)
         self.assertIn("RepoDigests", detail)
         self.assertNotIn("Rejestr nie udostępnił", detail)
+
+    @staticmethod
+    def _tar_bytes(files: dict[str, bytes]) -> bytes:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as arc:
+            for name, payload in files.items():
+                info = tarfile.TarInfo(name=name)
+                info.size = len(payload)
+                arc.addfile(info, io.BytesIO(payload))
+        return buf.getvalue()
+
+    def test_external_orchestrator_verifies_sqlite_backup_with_active_uncheckpointed_wal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src_dir = Path(tmp) / "live"
+            src_dir.mkdir()
+            db_file = src_dir / "state.db"
+            conn = sqlite3.connect(str(db_file))
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA wal_autocheckpoint=0")
+                conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)")
+                conn.execute("INSERT INTO items (val) VALUES ('committed-in-wal-only')")
+                conn.commit()
+                wal_file = Path(f"{db_file}-wal")
+                self.assertTrue(wal_file.exists() and wal_file.stat().st_size > 0, "Expected active uncheckpointed WAL")
+                entries = {"data/state.db": db_file.read_bytes(), "data/state.db-wal": wal_file.read_bytes()}
+                shm_file = Path(f"{db_file}-shm")
+                if shm_file.exists():
+                    entries["data/state.db-shm"] = shm_file.read_bytes()
+                tar_payload = self._tar_bytes(entries)
+            finally:
+                conn.close()
+
+            backup_dir = Path(tmp) / "backups"
+            panel = SimpleNamespace(
+                id="walpanel1234567890",
+                attrs={"Mounts": [{"Destination": "/data", "Type": "volume", "Name": "dcc_updater_data"}]},
+                get_archive=Mock(return_value=([tar_payload], {"name": "data"})),
+            )
+            external = UpdateService(self.client, catalog_loader=lambda: [], external_orchestrator=True, backup_directory=backup_dir)
+            saved = external._backup_panel_data(panel)
+            self.assertIsNotNone(saved)
+            self.assertTrue(saved.is_file())
+
+            # Extract saved backup and prove the active WAL row is intact and passes integrity_check.
+            restore_dir = Path(tmp) / "restore"
+            restore_dir.mkdir()
+            with tarfile.open(saved, "r:*") as arc:
+                arc.extractall(restore_dir, filter="data")
+            check = sqlite3.connect(str(restore_dir / "data" / "state.db"))
+            try:
+                self.assertEqual(check.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+                self.assertEqual(check.execute("SELECT val FROM items").fetchall(), [("committed-in-wal-only",)])
+            finally:
+                check.close()
+
+    def test_external_orchestrator_rejects_corrupt_sqlite_backup_and_supports_online_snapshot_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1) Corrupt SQLite without online snapshot recovery -> MUST abort.
+            corrupt_tar = self._tar_bytes({"data/broken.db": b"SQLite format 3\x00" + b"\xff" * 4096})
+            backup_dir = Path(tmp) / "backups"
+            panel_no_exec = SimpleNamespace(
+                id="corruptpanel123456",
+                attrs={"Mounts": [{"Destination": "/data", "Type": "volume", "Name": "dcc_updater_data"}]},
+                get_archive=Mock(return_value=([corrupt_tar], {"name": "data"})),
+            )
+            external = UpdateService(self.client, catalog_loader=lambda: [], external_orchestrator=True, backup_directory=backup_dir)
+            with self.assertRaisesRegex(RuntimeError, "kopii zapasowej /data"):
+                external._backup_panel_data(panel_no_exec)
+            self.assertEqual(list(backup_dir.glob("dcc-updater-data-*.tar")), [])
+
+            # 2) Torn hot-copy + valid online SQLite Backup API snapshot -> recovers and strips stale WAL/SHM.
+            good_db = Path(tmp) / "good.db"
+            c = sqlite3.connect(str(good_db))
+            c.execute("CREATE TABLE ok (k TEXT)")
+            c.execute("INSERT INTO ok VALUES ('recovered')")
+            c.commit()
+            c.close()
+            import base64
+            encoded = base64.b64encode(good_db.read_bytes())
+            torn_tar = self._tar_bytes({
+                "data/broken.db": b"SQLite format 3\x00" + b"\xff" * 4096,
+                "data/broken.db-wal": b"stale-wal",
+            })
+            panel_with_exec = SimpleNamespace(
+                id="recoverpanel123456",
+                attrs={"Mounts": [{"Destination": "/data", "Type": "volume", "Name": "dcc_updater_data"}]},
+                get_archive=Mock(return_value=([torn_tar], {"name": "data"})),
+                exec_run=Mock(return_value=SimpleNamespace(exit_code=0, output=encoded)),
+            )
+            saved = external._backup_panel_data(panel_with_exec)
+            self.assertIsNotNone(saved)
+            with tarfile.open(saved, "r:*") as arc:
+                names = arc.getnames()
+                self.assertIn("data/broken.db", names)
+                self.assertNotIn("data/broken.db-wal", names)
+                restored = Path(tmp) / "restored-online"
+                restored.mkdir()
+                arc.extractall(restored, filter="data")
+            verify = sqlite3.connect(str(restored / "data" / "broken.db"))
+            try:
+                self.assertEqual(verify.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+                self.assertEqual(verify.execute("SELECT k FROM ok").fetchall(), [("recovered",)])
+            finally:
+                verify.close()
 
     def test_manual_container_update_cannot_enable_self_replacement(self):
         with self.assertRaisesRegex(RuntimeError, "samego panelu"):

@@ -63,7 +63,10 @@ smoke() (
   [[ "$(docker exec "$container" sha256sum "/data/$state_file")" == "$before" ]]
   docker exec "$container" sh -ec 'test "$(cat /data/ci-sentinel)" = fixture-state'
   case "$kind" in
-    web) docker exec "$container" docker compose version ;;
+    web)
+      docker exec "$container" docker compose version
+      docker run --rm --platform "$platform" --network none --mount type=tmpfs,destination=/opt,readonly "$candidate" --self-check >/dev/null
+      ;;
     updater)
       docker exec "$container" sh -ec 'docker-compose version && python -m pip check && ! command -v curl' ;;
   esac

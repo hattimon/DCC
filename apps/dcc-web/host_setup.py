@@ -114,7 +114,7 @@ def schedule_mount(client, container, plan):
     test_directory(client,image,plan['source'])
     socket = '/var/run/docker.sock'
     helper = client.containers.run(image,['host_setup.py','--mount-helper',container.id,plan['source']],
-        entrypoint=['python'],working_dir='/opt/dcc/apps/dcc-web',user='0:0',detach=True,
+        entrypoint=['python'],working_dir=str(Path(__file__).resolve().parent),user='0:0',detach=True,
         network_mode='none',read_only=True,cap_drop=['ALL'],security_opt=['no-new-privileges:true'],
         mounts=[docker.types.Mount(socket,socket,type='bind')],mem_limit='256m',pids_limit=64,
         labels={'io.dcc.web.mount-helper':container.id},auto_remove=True)
@@ -131,9 +131,12 @@ def run_mount_helper(identifier, source):
         if not re.fullmatch(r'[a-f0-9]{64}',identifier) or container.id != identifier:
             raise ValueError('Invalid target container')
         time.sleep(3)
+        updater_dir = str(Path(__file__).resolve().parents[1]/'container-updater')
+        import sys
+        if updater_dir not in sys.path:
+            sys.path.insert(0, updater_dir)
         spec = importlib.util.spec_from_file_location('dcc_mount_updater',Path(__file__).resolve().parents[1]/'container-updater/updater.py')
         module = importlib.util.module_from_spec(spec)
-        import sys
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
         service = module.UpdateService(client)
