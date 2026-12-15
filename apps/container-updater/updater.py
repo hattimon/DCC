@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import copy
 import base64
+import copy
 import json
 import logging
 import os
@@ -14,8 +14,11 @@ import tempfile
 import time
 import urllib.request
 from dataclasses import dataclass
-from pathlib import Path
+from datetime import datetime
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable
+
+from image_identity import INDEX_TYPES, MANIFEST_TYPES, ImageMetadataError, Platform, PlatformImage, RegistryDocuments, sha256
 
 
 DCC_CATALOG_URL = "https://raw.githubusercontent.com/hattimon/DCC/main/dcc-catalog.json"
@@ -27,6 +30,7 @@ SELF_LABEL = "com.hattimon.dcc-updater"
 SELF_UPDATE_HELPER_LABEL = "com.hattimon.dcc-updater-self-update-helper"
 SELF_IMAGE = "ghcr.io/hattimon/dcc-container-updater:latest"
 SELF_UPDATE_HELPER_NAME = "dcc-updater-self-update-helper"
+SELF_UPDATE_HANDOFF_SECONDS = 600
 DCC_WEB_IMAGE = "ghcr.io/hattimon/dcc-web"
 DCC_WEB_PROXY_LABEL = "io.dcc.web.proxy"
 DCC_WEB_PROXY_ALIAS = "dcc-web-upstream"
@@ -96,6 +100,8 @@ def image_reference(reference: str) -> tuple[str, str]:
 def normalized_repository(reference: str) -> str:
     repository, _tag = image_reference(reference)
     parts = repository.lower().split("/")
+    if parts[0] in {"index.docker.io", "registry-1.docker.io"}:
+        parts[0] = "docker.io"
     if len(parts) == 1:
         parts.insert(0, "docker.io")
     elif "." not in parts[0] and ":" not in parts[0] and parts[0] != "localhost":
@@ -174,6 +180,13 @@ class UpdateCandidate:
     source: str
     message: str
     update_instructions: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class RegistryComparison:
+    available: bool | None
+    detail: str
+    target: PlatformImage | None = None
 
 
 @dataclass
@@ -300,7 +313,6 @@ class UpdateService:
         self.compose_roots = tuple(roots)
         self.compose_bin = os.environ.get("DCC_UPDATER_COMPOSE_BIN", "docker-compose")
         self._compose_cache: dict[tuple[str, ...], tuple[dict[str, Any] | None, str | None]] = {}
-        self._registry_cache: dict[tuple[str, str, str, tuple[str, ...]], tuple[bool | None, str]] = {}
 
     def _catalog(self) -> tuple[list[dict[str, Any]], str | None]:
         now = time.monotonic()
@@ -350,6 +362,21 @@ class UpdateService:
                 return {"Source": parts[0], "Destination": parts[1], "Type": "bind"}
         return None
 
+    @staticmethod
+    def _self_update_data_persisted(container: Any) -> bool:
+        config = container.attrs.get("Config") or {}
+        env = dict(item.split("=", 1) for item in config.get("Env") or [] if isinstance(item, str) and "=" in item)
+        data = PurePosixPath(env.get("DCC_UPDATER_DATA", "/data"))
+        if not data.is_absolute() or ".." in data.parts:
+            return False
+        mount = max(
+            (entry for entry in container.attrs.get("Mounts") or []
+             if entry.get("Destination") and data.is_relative_to(PurePosixPath(entry["Destination"]))),
+            key=lambda entry: len(PurePosixPath(entry["Destination"]).parts),
+            default={},
+        )
+        return mount.get("Type") in {"bind", "volume"} and bool(mount.get("RW"))
+
     def _find_self_container(self, containers: list[Any] | None = None) -> Any | None:
         if containers is None:
             containers = self.client.containers.list(all=True, ignore_removed=True)
@@ -381,35 +408,92 @@ class UpdateService:
             return preferred[0]
         raise RuntimeError("Znaleziono kilka kontenerów DCC Container Updater; nie można bezpiecznie wybrać panelu do aktualizacji.")
 
+    @staticmethod
+    def _active_update_helper(helper: Any) -> bool:
+        state = (helper.attrs.get("State") or {}).get("Status")
+        if state != "created":
+            return state in {"running", "restarting", "paused"}
+        # A process interrupted between Docker create and start leaves a named
+        # helper behind. The handoff deadline also bounds that reservation.
+        try:
+            created = datetime.fromisoformat(helper.attrs["Created"]).timestamp()
+        except (KeyError, TypeError, ValueError):
+            return True
+        return time.time() - created < SELF_UPDATE_HANDOFF_SECONDS
+
+    def panel_update_status(
+        self, all_containers: list[Any] | None = None, container: Any = None,
+    ) -> dict[str, Any]:
+        if all_containers is None:
+            all_containers = self.client.containers.list(all=True, ignore_removed=True)
+        if container is None:
+            container = self._find_self_container(all_containers)
+        panel = getattr(container, "attrs", {}) or {}
+        state = panel.get("State") or {}
+        status = {
+            "current_image_id": panel.get("Image"),
+            "helper_failure": None,
+            "helper_active": False,
+            "panel_ready": state.get("Status") == "running" and (state.get("Health") or {}).get("Status", "healthy") == "healthy",
+        }
+        for helper in all_containers:
+            if not self._is_self_update_helper(helper):
+                continue
+            if str(getattr(helper, "name", "")).lstrip("/") != SELF_UPDATE_HELPER_NAME:
+                continue
+            attrs = helper.attrs
+            state = attrs.get("State") or {}
+            labels = (attrs.get("Config") or {}).get("Labels") or {}
+            status["helper_active"] = self._active_update_helper(helper)
+            if state.get("Status") in {"exited", "dead"} and state.get("ExitCode") not in {0, None}:
+                reason = "Kontener pomocniczy zakończył aktualizację błędem; sprawdź jego logi w DCC."
+                try:
+                    output = helper.logs(tail=12).decode("utf-8", errors="replace")
+                    if "executable file not found" in output and "gunicorn" in output:
+                        reason = "Nie uruchomiono gunicorn: brak pliku wykonywalnego. Sprawdź montowania katalogów."
+                    elif "przywrócono poprzedni kontener" in output:
+                        reason = "Nowy panel nie przeszedł aktualizacji; przywrócono poprzedni kontener. Sprawdź logi pomocnika."
+                except Exception:
+                    pass
+                status["helper_failure"] = {
+                    "image": attrs.get("Image"),
+                    "digest": sha256(labels.get(SELF_UPDATE_HELPER_LABEL + ".digest")),
+                    "message": reason,
+                }
+            break
+        return status
+
     def check_self_update(self, progress: Callable[[str], None] | None = None) -> dict[str, Any]:
-        # Docker inspects each listed container separately. Short-lived jobs can
-        # disappear between these calls; they must not abort a panel check.
-        # Reuse the same complete inventory for identity and port checks.
+        # Short-lived jobs can disappear between Docker listing and inspect.
         all_containers = self.client.containers.list(all=True, ignore_removed=True)
         container = self._find_self_container(all_containers)
+        outcome = self.panel_update_status(all_containers, container)
         if container is None:
             return {
-                "checked": False,
-                "update_available": False,
+                **outcome, "checked": False, "update_available": False,
                 "message": "Nie rozpoznano kontenera DCC Container Updater na tym hoście.",
             }
         local_image = self._local_image(container)
         if local_image is None:
             return {
-                "checked": False,
-                "update_available": False,
+                **outcome, "checked": False, "update_available": False,
                 "message": "Nie można odczytać lokalnego obrazu panelu; nie zmieniono działającego kontenera.",
             }
         current, image_error = self._named_local_image(container, local_image)
         if not current or normalized_repository(current) != normalized_repository(SELF_IMAGE):
             return {
-                "checked": False,
-                "update_available": False,
+                **outcome, "checked": False, "update_available": False,
                 "message": image_error or "Obraz panelu nie pochodzi z oficjalnego repozytorium DCC Container Updater.",
             }
         if progress:
             progress("Sprawdzanie najnowszego obrazu DCC Container Updater…")
-        available, detail = self._registry_digest(SELF_IMAGE, local_image)
+        comparison = self._compare_registry_image(SELF_IMAGE, local_image, container)
+        available, detail = comparison.available, comparison.detail
+        target = comparison.target
+        outcome.update(
+            target_digest=target.manifest if target else None,
+            target_platform=str(target.platform) if target else None,
+        )
         if available is True:
             blocker = None
             if self._is_compose(container):
@@ -422,26 +506,29 @@ class UpdateService:
                 )
             if not blocker and self._self_update_docker_socket_mount(container) is None:
                 blocker = "W kontenerze panelu brakuje montowania /var/run/docker.sock wymaganego do bezpiecznej podmiany."
+            if not blocker and not self._self_update_data_persisted(container):
+                blocker = "Katalog danych panelu musi mieć trwałe montowanie z prawem zapisu."
             return {
+                **outcome,
                 "checked": True,
                 "update_available": True,
                 "supported": not bool(blocker),
                 "container_id": str(container.id),
-                "current_image_id": str(getattr(local_image, "id", "")),
                 "current_image": current,
                 "target_image": SELF_IMAGE,
                 "message": blocker or "W rejestrze znaleziono nowszy obraz panelu. Możesz uruchomić aktualizację.",
             }
         if available is False:
             return {
+                **outcome,
                 "checked": True,
                 "update_available": False,
-                "current_image_id": str(getattr(local_image, "id", "")),
                 "current_image": current,
                 "target_image": SELF_IMAGE,
                 "message": "Panel DCC Container Updater jest aktualny. Nie ma nowszego obrazu.",
             }
         return {
+            **outcome,
             "checked": False,
             "update_available": False,
             "current_image": current,
@@ -451,127 +538,153 @@ class UpdateService:
 
     def start_self_update(
         self, progress: Callable[[str], None] | None = None,
-        prepare_restart: Callable[[str], None] | None = None,
+        prepare_restart: Callable[[str, str], None] | None = None,
+        expected_digest: str | None = None,
+        authorize: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+        *, retry: bool = False,
     ) -> dict[str, Any]:
         checked = self.check_self_update(progress)
-        if not checked.get("update_available"):
+        active = checked.pop("helper_active", False)
+        failure = checked.get("helper_failure") or {}
+        if authorize:
+            # Reconcile the previous attempt again just before starting.
+            checked = authorize({**checked, "helper_active": active})
+        checked.pop("helper_failure", None)
+        target_digest = sha256(checked.get("target_digest"))
+        if expected_digest is not None and target_digest != expected_digest:
+            return {**checked, "started": False, "message": "Obraz w rejestrze zmienił się. Sprawdź aktualizację ponownie."}
+        if active or checked.get("update_pending"):
+            return {**checked, "started": False, "message": "Aktualizacja panelu już trwa."}
+        if not checked.get("update_available") or not checked.get("supported", True) or not target_digest:
             return {**checked, "started": False}
-        if not checked.get("supported", True):
-            return {**checked, "started": False}
+        if checked.get("retry_required") or failure.get("digest") == target_digest:
+            if not retry or expected_digest != target_digest:
+                return {**checked, "started": False, "retry_required": True,
+                        "message": checked.get("message") if checked.get("retry_required") else failure["message"]}
 
         container = self.client.containers.get(str(checked["container_id"]))
         socket_mount = self._self_update_docker_socket_mount(container)
         if socket_mount is None:
             return {
-                **checked,
-                "started": False,
+                **checked, "started": False,
                 "message": "Nie można uruchomić bezpiecznej podmiany: w kontenerze panelu nie znaleziono montowania /var/run/docker.sock.",
             }
 
+        pinned_reference = f"{normalized_repository(SELF_IMAGE)}@{target_digest}"
+        helper = None
+        start_requested = False
         try:
             if progress:
                 progress("Pobieranie nowego obrazu panelu; obecny kontener pozostaje uruchomiony…")
-            self._pull_image_with_retry(SELF_IMAGE)
-            image = self.client.images.get(SELF_IMAGE)
-            target_image_id = str(getattr(image, "id", ""))
-            if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", target_image_id):
+            self._pull_image_with_retry(pinned_reference, platform=checked.get("target_platform"))
+            image = self.client.images.get(pinned_reference)
+            target_image_id = sha256(getattr(image, "id", None))
+            if not target_image_id:
                 raise RuntimeError("Docker nie zwrócił prawidłowego, przypiętego identyfikatora nowego obrazu.")
-            current_image = self._local_image(container)
-            if current_image is not None and str(getattr(current_image, "id", "")) == target_image_id:
-                return {
-                    **checked,
-                    "started": False,
-                    "update_available": False,
-                    "message": "Obraz panelu zdążył się zaktualizować; nowy kontener nie jest potrzebny.",
-                }
+            if container.attrs.get("Image") == target_image_id:
+                return {**checked, "started": False, "update_available": False,
+                        "message": "Obraz panelu zdążył się zaktualizować; nowy kontener nie jest potrzebny."}
 
-            if prepare_restart:
-                prepare_restart(target_image_id)
-            existing_helpers = [
-                candidate for candidate in self.client.containers.list(all=True, ignore_removed=True)
-                if str(getattr(candidate, "name", "")).lstrip("/") == SELF_UPDATE_HELPER_NAME
-            ]
-            for helper in existing_helpers:
-                labels = ((helper.attrs.get("Config") or {}).get("Labels") or {})
-                if labels.get(SELF_UPDATE_HELPER_LABEL) != "true":
+            for candidate in self.client.containers.list(all=True, ignore_removed=True):
+                if str(getattr(candidate, "name", "")).lstrip("/") != SELF_UPDATE_HELPER_NAME:
+                    continue
+                if not self._is_self_update_helper(candidate):
                     raise RuntimeError(f"Nazwa pomocniczego kontenera {SELF_UPDATE_HELPER_NAME} jest już zajęta.")
-                status = str((helper.attrs.get("State") or {}).get("Status") or "").lower()
-                if status in {"created", "restarting", "running", "paused"}:
-                    return {
-                        **checked,
-                        "started": True,
-                        "target_image_id": target_image_id,
-                        "message": "Pomocniczy kontener aktualizujący już działa; poczekaj na ponowne uruchomienie panelu.",
-                    }
-                helper.remove(v=False)
+                if self._active_update_helper(candidate):
+                    return {**checked, "started": False, "update_pending": True, "message": "Aktualizacja panelu już trwa."}
+                try:
+                    candidate.remove(v=False)
+                except Exception as exc:
+                    if not self._is_docker_not_found(exc):
+                        raise
+                break
 
-            if progress:
-                progress("Uruchamianie pomocniczego kontenera. Panel zostanie odtworzony z zachowaniem konfiguracji i danych…")
-            self.client.containers.run(
-                target_image_id,
-                command=["python", "/app/self_update.py", str(container.id), target_image_id],
+            # Docker reserves the name atomically, including across processes.
+            # Persist the handoff before the helper can stop the old panel.
+            helper = self.client.containers.create(
+                pinned_reference,
+                command=["python", "/app/self_update.py", str(container.id), target_image_id, pinned_reference],
                 name=SELF_UPDATE_HELPER_NAME,
-                detach=True,
-                auto_remove=False,
-                volumes={str(socket_mount["Source"]): {
-                    "bind": "/var/run/docker.sock",
-                    "mode": "rw",
-                }},
+                volumes={str(socket_mount["Source"]): {"bind": "/var/run/docker.sock", "mode": "rw"}},
                 network_mode="none",
                 cap_drop=["ALL"],
                 security_opt=["no-new-privileges:true"],
-                labels={SELF_UPDATE_HELPER_LABEL: "true"},
+                labels={SELF_UPDATE_HELPER_LABEL: "true", SELF_UPDATE_HELPER_LABEL + ".digest": target_digest},
                 restart_policy={"Name": "no"},
             )
-            return {
-                **checked,
-                "started": True,
-                "target_image_id": target_image_id,
-                "message": "Aktualizacja panelu została uruchomiona. Kontener zostanie bezpiecznie odtworzony z zachowaniem konfiguracji i wolumenów.",
-            }
+            if prepare_restart:
+                prepare_restart(target_image_id, target_digest)
+            if progress:
+                progress("Uruchamianie pomocniczego kontenera. Panel zostanie odtworzony z zachowaniem konfiguracji i danych…")
+            start_requested = True
+            helper.start()
         except Exception as exc:
-            message = str(exc) or type(exc).__name__
+            if helper:
+                try:
+                    helper.reload()
+                    state = helper.attrs.get("State") or {}
+                    if state.get("Status") == "created":
+                        helper.remove(v=False)
+                    elif start_requested and (self._active_update_helper(helper) or state.get("ExitCode") == 0):
+                        # Docker can accept start even if the client loses its response.
+                        return {**checked, "started": True, "target_image_id": target_image_id,
+                                "message": "Aktualizacja panelu została uruchomiona."}
+                except Exception:
+                    # An uncertain Docker response leaves the named helper in
+                    # place. Reconciliation will establish the final outcome.
+                    if start_requested:
+                        return {**checked, "started": True, "target_image_id": target_image_id,
+                                "message": "Oczekiwanie na potwierdzenie uruchomienia aktualizacji panelu."}
             return {
-                **checked,
-                "started": False,
-                "message": f"Nie udało się uruchomić aktualizacji panelu. Działający kontener pozostawiono bez zmian. {message}",
+                **checked, "started": False, "handoff_failed": helper is not None,
+                "message": f"Nie udało się uruchomić aktualizacji panelu. {_safe_exception_summary(exc)}",
             }
+        return {
+            **checked, "started": True, "target_image_id": target_image_id,
+            "message": "Aktualizacja panelu została uruchomiona. Kontener zostanie bezpiecznie odtworzony z zachowaniem konfiguracji i wolumenów.",
+        }
 
-    def replace_self_from_helper(self, container_id: str, target_image_id: str) -> str:
+    def replace_self_from_helper(
+        self, container_id: str, target_image_id: str, target_reference: str | None = None,
+        *, start_stopped: bool = False,
+    ) -> str:
         if not re.fullmatch(r"[0-9a-fA-F]{12,64}", str(container_id)):
             raise ValueError("Nieprawidłowy identyfikator kontenera panelu.")
-        if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", str(target_image_id)):
+        if not sha256(target_image_id):
             raise ValueError("Nieprawidłowy identyfikator obrazu aktualizacji.")
         container = self.client.containers.get(container_id)
         if not self._is_self(container):
             raise RuntimeError("Wskazany kontener nie jest oznaczonym panelem DCC Container Updater.")
-        image = self.client.images.get(target_image_id)
-        references = [
-            *(getattr(image, "attrs", {}).get("RepoTags") or []),
-            *(getattr(image, "attrs", {}).get("RepoDigests") or []),
-        ]
-        if not any(normalized_repository(str(reference)) == normalized_repository(SELF_IMAGE) for reference in references):
-            raise RuntimeError("Przypięty obraz nie pochodzi z repozytorium DCC Container Updater.")
-        # Keep the repository visible to existing DCC installations while still
-        # using immutable content. Config.Image=sha256:<id> loses store identity.
-        pinned_reference = None
-        for reference in sorted(set(str(value) for value in (getattr(image, "attrs", {}).get("RepoDigests") or []))):
-            if (normalized_repository(reference) != normalized_repository(SELF_IMAGE)
-                    or not re.fullmatch(r"[^@\s]+@sha256:[0-9a-fA-F]{64}", reference)):
+        if not self._self_update_data_persisted(container):
+            raise RuntimeError("Katalog danych panelu musi mieć trwałe montowanie z prawem zapisu.")
+        repository = normalized_repository(SELF_IMAGE)
+        if target_reference is None:
+            # 1.1.9 and 1.1.10 call the new helper with only the local ID.
+            image = self.client.images.get(target_image_id)
+            attrs = image.attrs
+            candidates = sorted(set(attrs.get("RepoDigests") or []))
+            descriptor = attrs.get("Descriptor") or {}
+            if descriptor.get("mediaType") in INDEX_TYPES | MANIFEST_TYPES and sha256(descriptor.get("digest")):
+                candidates.insert(0, f"{repository}@{descriptor['digest']}")
+        else:
+            candidates = [target_reference]
+
+        for reference in candidates:
+            if normalized_repository(reference) != repository or not sha256(reference.partition("@")[2]):
                 continue
-            resolved = self.client.images.get(reference)
+            try:
+                resolved = self.client.images.get(reference)
+            except Exception as exc:
+                if self._is_docker_not_found(exc):
+                    continue
+                raise
             if str(getattr(resolved, "id", "")) == target_image_id:
-                pinned_reference = reference
-                break
-        if not pinned_reference:
-            raise RuntimeError("Brak przypiętej nazwy repozytorium dla obrazu panelu; działający kontener pozostawiono bez zmian.")
-        return self.update_one(
-            container,
-            pinned_reference,
-            _allow_self=True,
-            _image_already_pulled=True,
-            _expected_image_id=target_image_id,
-        )
+                return self.update_one(
+                    container, reference, _allow_self=True, _image_already_pulled=True,
+                    _expected_image_id=target_image_id,
+                    **({"_start_replacement": True} if start_stopped else {}),
+                )
+        raise RuntimeError("Brak przypiętej nazwy repozytorium dla obrazu panelu; działający kontener pozostawiono bez zmian.")
 
     @staticmethod
     def _is_compose(container: Any) -> bool:
@@ -1245,6 +1358,8 @@ class UpdateService:
         return project, None
 
     def _catalog_candidate(self, image: str, apps: list[dict[str, Any]]) -> UpdateCandidate | None:
+        if "@" in image:
+            return None
         matches = [
             app for app in apps
             if normalized_repository(str(app.get("image", ""))) == normalized_repository(image)
@@ -1277,58 +1392,116 @@ class UpdateService:
             )
         return None
 
-    def _registry_digest(self, image: str, local_image: Any) -> tuple[bool | None, str]:
-        local_attrs = getattr(local_image, "attrs", {}) or {}
-        local_os = str(local_attrs.get("Os") or "linux").lower()
-        local_arch = str(local_attrs.get("Architecture") or "").lower()
-        local_digests = tuple(sorted(
-            value.rsplit("@", 1)[1]
-            for value in local_attrs.get("RepoDigests") or []
-            if "@" in value
-        ))
-        cache_key = (image, local_os, local_arch, local_digests)
-        if cache_key in self._registry_cache:
-            return self._registry_cache[cache_key]
+    def _compare_registry_image(
+        self, image: str, local_image: Any, container: Any = None,
+        distributions: dict[str, dict] | None = None,
+    ) -> RegistryComparison:
+        unknown = "Rejestr nie udostępnił porównywalnego digestu obrazu."
+        matched = "Porównano digest obrazu z rejestrem."
+        local = getattr(local_image, "attrs", {}) or {}
+        if not local:
+            return RegistryComparison(None, unknown)
+        container_attrs = getattr(container, "attrs", {}) or {}
+        running = container_attrs.get("ImageManifestDescriptor") or {}
+        descriptor = local.get("Descriptor") or {}
+        platform = (Platform.from_metadata(running.get("platform"))
+                    or Platform.from_metadata(descriptor.get("platform")) or Platform.from_metadata(local))
+        manifest = sha256(running.get("digest"))
+        if not manifest and descriptor.get("mediaType") in MANIFEST_TYPES:
+            manifest = sha256(descriptor.get("digest"))
+        repository = normalized_repository(image)
+        known_digests = {
+            sha256(value.partition("@")[2]) for value in (local.get("RepoDigests") or [])
+            if isinstance(value, str) and normalized_repository(value) == repository
+        } - {None}
+        if manifest:
+            known_digests.add(manifest)
+        descriptor_digest = sha256(descriptor.get("digest"))
+        if descriptor_digest and (descriptor.get("mediaType") in INDEX_TYPES
+                                  or (not manifest and descriptor.get("mediaType") in MANIFEST_TYPES)):
+            known_digests.add(descriptor_digest)
 
+        pin = image.partition("@")[2]
         for attempt in range(len(REGISTRY_RETRY_DELAYS) + 1):
             try:
                 auth = self.registry_auth_loader(image) if self.registry_auth_loader else None
-                distribution = self.client.api.inspect_distribution(image, **({'auth_config':auth} if auth else {}))
-                platforms = distribution.get("Platforms") or []
-                supported_platforms = set()
-                for platform in platforms:
-                    if not isinstance(platform, dict):
-                        continue
-                    # The Engine API returns OCI platform fields in lowercase.
-                    # Platforms describe compatibility; only Descriptor has a digest.
-                    platform_os = str(platform.get("os") or platform.get("OS") or "").lower()
-                    platform_arch = str(platform.get("architecture") or platform.get("Architecture") or "").lower()
-                    if platform_os and platform_arch and "unknown" not in {platform_os, platform_arch}:
-                        supported_platforms.add((platform_os, platform_arch))
-                if supported_platforms and local_arch and (local_os, local_arch) not in supported_platforms:
-                    available_platforms = ", ".join(f"{os_name}/{arch}" for os_name, arch in sorted(supported_platforms))
-                    result = (
-                        None,
-                        f"Obraz w rejestrze nie zawiera wariantu {local_os}/{local_arch}. Dostępne platformy: {available_platforms}.",
+                distribution = distributions.get(image) if distributions is not None else None
+                if distribution is None:
+                    distribution = self.client.api.inspect_distribution(image, **({"auth_config": auth} if auth else {}))
+                root = distribution.get("Descriptor") or {}
+                remote_digest = sha256(root.get("digest"))
+                if not remote_digest or (pin and pin != remote_digest):
+                    return RegistryComparison(None, unknown)
+                if distributions is not None:
+                    distributions[image] = distribution
+                platforms = {
+                    value for item in (distribution.get("Platforms") or [])
+                    if (value := Platform.from_metadata(item))
+                }
+                if platform and platforms and not any(platform.matches(item, exact=False) for item in platforms):
+                    names = ", ".join(sorted({str(item) for item in platforms}))
+                    return RegistryComparison(
+                        None, f"Obraz w rejestrze nie zawiera wariantu {platform}. Dostępne platformy: {names}.",
                     )
-                    self._registry_cache[cache_key] = result
-                    return result
-                descriptor = distribution.get("Descriptor") or {}
-                remote_digest = str(descriptor.get("digest") or "")
-                if not remote_digest or not local_digests:
-                    result = (None, "Rejestr nie udostępnił porównywalnego digestu obrazu.")
+                if remote_digest in known_digests:
+                    return RegistryComparison(False, matched)
+                if not platform:
+                    return RegistryComparison(None, unknown)
+
+                compatible = {item for item in platforms if platform.matches(item)}
+                if manifest and root.get("mediaType") in MANIFEST_TYPES and len(compatible) == 1:
+                    # For a single manifest the Engine already read the platform
+                    # from its config, including for Engine-configured mirrors.
+                    target = PlatformImage(remote_digest, None, next(iter(compatible)))
                 else:
-                    result = (remote_digest not in local_digests, "Porównano digest obrazu z rejestrem.")
-                self._registry_cache[cache_key] = result
-                return result
+                    target = RegistryDocuments(repository, auth).platform_image(root, platform)
+                # A child manifest can appear directly as a RepoDigest. A
+                # non-matching RepoDigest may instead refer to an entire index.
+                if target.manifest in known_digests:
+                    return RegistryComparison(False, matched, target)
+                if manifest:
+                    available = manifest != target.manifest
+                else:
+                    config_id = self._classic_config_id(local_image, descriptor)
+                    if not config_id:
+                        return RegistryComparison(None, unknown, target)
+                    available = config_id != target.config
+                if pin and available:
+                    return RegistryComparison(None, "Uruchomiony obraz nie odpowiada przypiętemu digestowi.", target)
+                return RegistryComparison(available, matched, target)
+            except ImageMetadataError as exc:
+                if distributions is not None:
+                    distributions.pop(image, None)
+                return RegistryComparison(None, str(exc))
             except Exception as exc:
+                if distributions is not None:
+                    distributions.pop(image, None)
                 if attempt < len(REGISTRY_RETRY_DELAYS) and _is_transient_registry_error(exc):
                     time.sleep(REGISTRY_RETRY_DELAYS[attempt])
                     continue
-                result = (None, friendly_registry_error(exc, "Sprawdzanie rejestru"))
-                self._registry_cache[cache_key] = result
-                return result
-        return None, "Sprawdzanie rejestru nie powiodło się."
+                return RegistryComparison(None, friendly_registry_error(exc, "Sprawdzanie rejestru"))
+        return RegistryComparison(None, unknown)
+
+    def _classic_config_id(self, local_image: Any, descriptor: dict) -> str | None:
+        # Docker's classic store identifies images by config ID. The containerd
+        # store returns a manifest or index ID even when RepoDigests is empty.
+        if descriptor:
+            return None
+        info = getattr(self.client, "info", lambda: None)()
+        if not isinstance(info, dict) or info.get("Driver") not in {
+            "overlay2", "vfs", "btrfs", "zfs", "fuse-overlayfs", "aufs", "devicemapper", "windowsfilter",
+        }:
+            return None
+        if ["driver-type", "io.containerd.snapshotter.v1"] in (info.get("DriverStatus") or []):
+            return None
+        return sha256(getattr(local_image, "id", None))
+
+    def _registry_digest(
+        self, image: str, local_image: Any, container: Any = None,
+        distributions: dict[str, dict] | None = None,
+    ) -> tuple[bool | None, str]:
+        result = self._compare_registry_image(image, local_image, container, distributions)
+        return result.available, result.detail
 
     def _local_image(self, container: Any) -> Any:
         image_id = container.attrs.get("Image")
@@ -1384,6 +1557,8 @@ class UpdateService:
         apps: list[dict[str, Any]],
         catalog_error: str | None = None,
         all_containers: list[Any] | None = None,
+        *,
+        distributions: dict[str, dict] | None = None,
     ) -> dict[str, Any]:
         attrs = container.attrs
         config = attrs.get("Config") or {}
@@ -1485,7 +1660,7 @@ class UpdateService:
             return result
         if candidate:
             result.update(source=candidate.source, message=candidate.message)
-        available, digest_message = self._registry_digest(registry_image, local_image)
+        available, digest_message = self._registry_digest(registry_image, local_image, container, distributions)
         if available is True:
             target = registry_image
             source = "digest rejestru"
@@ -1579,7 +1754,7 @@ class UpdateService:
         self, progress: Callable[[str], None] | None = None, *, container_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         self._compose_cache.clear()
-        self._registry_cache.clear()
+        distributions: dict[str, dict] = {}
         containers = [
             container for container in self.client.containers.list(all=True, ignore_removed=True)
             if not self._is_self_update_helper(container)
@@ -1605,7 +1780,7 @@ class UpdateService:
             if progress:
                 progress(f"Sprawdzanie kontenera {index}/{len(selected_ids)}: {getattr(container, 'name', container.id)}")
             try:
-                item = self.inspect_container(container, apps, catalog_error, containers)
+                item = self.inspect_container(container, apps, catalog_error, containers, distributions=distributions)
                 reason = self.automatic_dependency_blocker(container, containers)
                 if reason:
                     item.update(auto_update_supported=False, auto_update_reason=reason)
@@ -2081,6 +2256,7 @@ class UpdateService:
         _allow_self: bool = False,
         _image_already_pulled: bool = False,
         _expected_image_id: str | None = None,
+        _start_replacement: bool = False,
     ) -> str:
         if self._is_self(container) and not _allow_self:
             raise RuntimeError("Aktualizacja samego panelu nie jest obsługiwana.")
@@ -2136,7 +2312,8 @@ class UpdateService:
             ingress, sidecar, _aliases = remote
             self._verify_remote_networks(container, sidecar, managed_networks[ingress][0], require_stopped=not nonce)
         original_name = str(getattr(container, "name", "")).lstrip("/")
-        was_running = str((container.attrs.get("State") or {}).get("Status")) == "running"
+        old_state = (container.attrs.get("State") or {}).get("Status")
+        was_running = old_state == "running" or (_allow_self and old_state == "restarting")
         if all_containers is None:
             all_containers = self.client.containers.list(all=True, ignore_removed=True)
         existing_names = {str(getattr(item, "name", "")).lstrip("/") for item in all_containers}
@@ -2173,7 +2350,7 @@ class UpdateService:
                 network.connect(replacement, aliases=aliases)
             if _expected_image_id and str(replacement.attrs.get("Image") or "") != _expected_image_id:
                 raise RuntimeError("Nowy kontener nie używa przypiętego obrazu aktualizacji; wycofano podmianę.")
-            if was_running:
+            if was_running or (_allow_self and _start_replacement):
                 replacement.start()
                 self._wait_until_healthy(replacement)
             tunnel_result = ""
@@ -2264,7 +2441,6 @@ class UpdateService:
         *, automatic: bool = False,
     ) -> list[dict[str, Any]]:
         self._compose_cache.clear()
-        self._registry_cache.clear()
         apps, catalog_error = self._catalog()
         output = []
         for index, container_id in enumerate(container_ids, start=1):

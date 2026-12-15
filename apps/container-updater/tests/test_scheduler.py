@@ -140,10 +140,13 @@ class ScheduledExecutionTests(unittest.TestCase):
                 owner.calls.append('panel-check')
                 return {"checked": True, "update_available": self.panel_available, "supported": self.panel_supported, "message": "blocked"}
 
-            def start_self_update(self, _progress, prepare_restart=None):
+            def start_self_update(self, _progress, prepare_restart=None, **_kwargs):
                 owner.calls.append('panel-install')
-                prepare_restart("sha256:" + "b" * 64)
+                prepare_restart("sha256:" + "b" * 64, "sha256:" + "c" * 64)
                 return {"started": True}
+
+            def panel_update_status(self):
+                return {"current_image_id": self.panel_image, "panel_ready": True}
 
             def _find_self_container(self):
                 return SimpleNamespace(attrs={"Image": self.panel_image, "State": {"Status": "running", "Health": {"Status": "healthy"}}})

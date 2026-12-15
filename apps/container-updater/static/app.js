@@ -175,7 +175,7 @@ function render(items = allItems) {
       button.setAttribute('aria-label', t('check_container', {name: item.name}));
       button.title = t('check_container', {name: item.name});
       button.setAttribute('aria-busy', String(scanning.has(item.id)));
-      button.addEventListener('click', () => action(() => scan(!!lastSelfCheck?.update_available, [item.id])));
+      button.addEventListener('click', () => action(() => scan(awaitingPanelDecision(), [item.id])));
       statusCell.append(button);
     }
     if (item.checked_at) {
@@ -301,24 +301,39 @@ async function reconnectPanel(previousInstance) {
   }
   throw new Error(t('restart_timeout'));
 }
-async function checkPanelUpdate() {
+function awaitingPanelDecision() {
+  return !!lastSelfCheck?.update_available && !lastSelfCheck.retry_required && !lastSelfCheck.update_pending;
+}
+async function checkPanelUpdate(explicitRetry = false) {
   setBusy(true); showWarning(); showStatus(t('loading'));
   let result;
   try {
     result = (await runJob('/api/self-update/check')).results;
     lastSelfCheck = result;
-    $('update-self').hidden = !result.update_available;
-  } catch (error) { showWarning(`${t('check_failed')} ${error.message}`); }
-  if (result?.update_available) {
+    $('update-self').hidden = !result.update_available || result.update_pending;
+  } catch (error) {
+    showWarning(`${t('check_failed')} ${error.message}`);
+    showStatus(t('check_failed'), 'error');
+    return;
+  }
+  if (result.update_pending || (result.retry_required && !explicitRetry)) {
+    showStatus(result.message || t('waiting'), result.retry_required ? 'error' : '');
+    return;
+  }
+  if (result.update_available) {
     playSound('update');
-    const install = await askPanelUpdate(result);
-    if (install) {
-      const job = await runJob('/api/self-update');
+    if (await askPanelUpdate(result)) {
+      const job = await runJob('/api/self-update', {target_digest: result.target_digest, retry: !!result.retry_required});
       if (job.results.started) { await reconnectPanel(job.instance); return 'restarting'; }
       showWarning(job.results.message || t('check_failed'));
     }
-  } else if (result && !result.checked) { showWarning(result.message || t('check_failed')); playSound('error'); }
-  showStatus(result?.checked && !result.update_available ? t('panel_current') : t('waiting'), result?.checked && !result.update_available ? 'ok' : '');
+    showStatus(t('waiting'));
+  } else if (result.checked) {
+    showStatus(t('panel_current'), 'ok');
+  } else {
+    showWarning(result.message || t('check_failed'));
+    showStatus(t('check_failed'), 'error');
+  }
 }
 async function action(work) {
   if (busy) return;
@@ -326,11 +341,11 @@ async function action(work) {
   finally { setBusy(false); }
 }
 $('check-self').addEventListener('click', () => action(checkPanelUpdate));
-$('update-self').addEventListener('click', () => action(checkPanelUpdate));
-$('scan').addEventListener('click', () => action(() => scan(!!lastSelfCheck?.update_available)));
+$('update-self').addEventListener('click', () => action(() => checkPanelUpdate(true)));
+$('scan').addEventListener('click', () => action(() => scan(awaitingPanelDecision())));
 $('choose-scan').addEventListener('click', () => { scanSelectionMode = true; scanPicked.clear(); render(); });
 $('cancel-scan').addEventListener('click', () => { scanSelectionMode = false; scanPicked.clear(); render(); });
-$('scan-selected').addEventListener('click', () => action(() => scan(!!lastSelfCheck?.update_available, [...scanPicked])));
+$('scan-selected').addEventListener('click', () => action(() => scan(awaitingPanelDecision(), [...scanPicked])));
 $('auto-scan').addEventListener('change', () => action(async () => {
   const enabled = $('auto-scan').checked;
   setBusy(true);
@@ -592,5 +607,5 @@ loadInfrastructure();
 action(async () => {
   await Promise.all([loadLastScan(), loadSchedule(), loadNotifications()]);
   const state = await checkPanelUpdate();
-  if (autoScanOnRefresh && state !== 'restarting') await scan(!!lastSelfCheck?.update_available);
+  if (autoScanOnRefresh && state !== 'restarting') await scan(awaitingPanelDecision());
 });

@@ -7,12 +7,15 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from image_identity import Platform, PlatformImage
 from updater import SELF_IMAGE, SELF_LABEL, SELF_UPDATE_HELPER_LABEL, UpdateService
 
 
 OLD_ID = "sha256:" + "a" * 64
 NEW_ID = "sha256:" + "b" * 64
-NEW_REFERENCE = "ghcr.io/hattimon/dcc-container-updater@sha256:" + "d" * 64
+OLD_DIGEST = "sha256:" + "c" * 64
+NEW_DIGEST = "sha256:" + "d" * 64
+NEW_REFERENCE = f"ghcr.io/hattimon/dcc-container-updater@{NEW_DIGEST}"
 
 
 class SelfUpdateTests(unittest.TestCase):
@@ -22,6 +25,7 @@ class SelfUpdateTests(unittest.TestCase):
             name="dcc-container-updater",
             attrs={
                 "Image": OLD_ID,
+                "ImageManifestDescriptor": {"digest": OLD_DIGEST, "platform": {"os": "linux", "architecture": "arm64"}},
                 "Config": {
                     "Image": SELF_IMAGE,
                     "Labels": {SELF_LABEL: "true"},
@@ -35,7 +39,7 @@ class SelfUpdateTests(unittest.TestCase):
                 },
                 "NetworkSettings": {"Networks": {"bridge": {}}},
                 "State": {"Status": "running"},
-                "Mounts": [{
+                "Mounts": [{"Type": "volume", "Destination": "/data", "RW": True}, {
                     "Type": "bind",
                     "Source": "/var/run/docker.sock",
                     "Destination": "/var/run/docker.sock",
@@ -46,7 +50,7 @@ class SelfUpdateTests(unittest.TestCase):
         self.container.stop = Mock()
         self.old_image = SimpleNamespace(id=OLD_ID, attrs={
             "RepoTags": [SELF_IMAGE],
-            "RepoDigests": ["ghcr.io/hattimon/dcc-container-updater@sha256:old"],
+            "RepoDigests": [],
             "Os": "linux",
             "Architecture": "arm64",
             "Config": {"Env": []},
@@ -67,7 +71,7 @@ class SelfUpdateTests(unittest.TestCase):
                         {"os": "linux", "architecture": "arm64", "variant": "v8"},
                         {"os": "unknown", "architecture": "unknown"},
                     ],
-                    "Descriptor": {"digest": "sha256:new"},
+                    "Descriptor": {"digest": NEW_DIGEST},
                 }
 
         class Images:
@@ -82,7 +86,7 @@ class SelfUpdateTests(unittest.TestCase):
                     return _self.outer.new_image
                 raise KeyError(image)
 
-            def pull(_self, image):
+            def pull(_self, image, **_kwargs):
                 _self.pulls.append(image)
 
         class Containers:
@@ -99,14 +103,19 @@ class SelfUpdateTests(unittest.TestCase):
                     return _self.outer.container
                 raise KeyError(identifier)
 
-            def run(_self, *args, **kwargs):
+            def create(_self, *args, **kwargs):
                 _self.run_args = (args, kwargs)
-                return SimpleNamespace(id="helper-id")
+                return SimpleNamespace(id="helper-id", start=Mock())
 
         self.client = SimpleNamespace(api=Api())
         self.client.images = Images(self)
         self.client.containers = Containers(self)
         self.service = UpdateService(self.client)
+        registry = patch("updater.RegistryDocuments.platform_image", return_value=PlatformImage(
+            NEW_DIGEST, NEW_ID, Platform("linux", "arm64"),
+        ))
+        registry.start()
+        self.addCleanup(registry.stop)
 
     def test_panel_detects_new_image_and_offers_manual_update(self):
         result = self.service.check_self_update()
@@ -157,12 +166,12 @@ class SelfUpdateTests(unittest.TestCase):
         progress = []
         result = self.service.start_self_update(progress.append)
         self.assertTrue(result["started"])
-        self.assertEqual(self.client.images.pulls, [SELF_IMAGE])
+        self.assertEqual(self.client.images.pulls, [NEW_REFERENCE])
         self.container.stop.assert_not_called()
 
         args, kwargs = self.client.containers.run_args
-        self.assertEqual(args[0], NEW_ID)
-        self.assertEqual(kwargs["command"], ["python", "/app/self_update.py", self.container.id, NEW_ID])
+        self.assertEqual(args[0], NEW_REFERENCE)
+        self.assertEqual(kwargs["command"], ["python", "/app/self_update.py", self.container.id, NEW_ID, NEW_REFERENCE])
         self.assertEqual(kwargs["name"], "dcc-updater-self-update-helper")
         self.assertEqual(kwargs["network_mode"], "none")
         self.assertEqual(kwargs["cap_drop"], ["ALL"])
@@ -177,7 +186,7 @@ class SelfUpdateTests(unittest.TestCase):
                 {"os": "linux", "architecture": "arm64", "variant": "v8"},
                 {"os": "unknown", "architecture": "unknown"},
             ],
-            "Descriptor": {"digest": "sha256:old"},
+            "Descriptor": {"digest": OLD_DIGEST},
         }
         result = self.service.start_self_update()
         self.assertFalse(result["started"])

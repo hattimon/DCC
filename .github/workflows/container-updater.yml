@@ -6,6 +6,10 @@ on:
       - main
     paths:
       - "apps/container-updater/VERSION"
+  pull_request:
+    paths:
+      - "apps/container-updater/**"
+      - ".github/workflows/container-updater.yml"
   workflow_dispatch:
     inputs:
       publish_image:
@@ -70,8 +74,51 @@ jobs:
         run: |
           bash tools/ci/updater-publish-decision.sh "$EVENT_NAME" "$EVENT_BEFORE" "$PUBLISH_IMAGE" >> "$GITHUB_OUTPUT"
 
+  native-self-update:
+    name: Native self-update (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Run 1.1.9 and 1.1.10 migrations against the native Docker engine
+        shell: bash
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          case "$(uname -m):$TARGET_ARCH" in
+            x86_64:amd64|aarch64:arm64) ;;
+            *) exit 1 ;;
+          esac
+          qa=dcc-updater-native-qa
+          docker run -d --privileged --name "$qa" \
+            docker:29.4.1-dind@sha256:c77e5d7912f9b137cc67051fdc2991d8f5ae22c55ddf532bb836dcb693a04940 \
+            dockerd --host=unix:///var/run/docker.sock
+          trap 'docker stop "$qa" >/dev/null' EXIT
+          for attempt in {1..15}; do
+            if docker exec "$qa" docker info >/dev/null 2>&1; then break; fi
+            if [[ "$attempt" == 15 ]]; then docker logs "$qa"; exit 1; fi
+            sleep 2
+          done
+          docker exec "$qa" sh -ec 'mkdir -p /qa/src; touch /qa/isolated-engine'
+          docker cp apps/container-updater/. "$qa:/qa/src"
+          for image in registry:3 ghcr.io/hattimon/dcc-container-updater:{1.1.9,1.1.10}; do
+            docker exec "$qa" docker pull "$image"
+          done
+          docker exec "$qa" sh /qa/src/tests/docker_self_update_bootstrap.sh
+
   publish:
-    needs: test
+    needs: [test, native-self-update]
     if: github.ref == 'refs/heads/main' && needs.test.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
