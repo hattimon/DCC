@@ -888,13 +888,18 @@ class UpdateService:
         labels = (container.attrs.get("Config") or {}).get("Labels") or {}
         if labels.get(DCC_REMOTE_UPDATE_LABEL) != "1":
             return False
-        try:
-            result = container.exec_run(
-                ["python", "/opt/dcc/apps/dcc-web/remote_maintenance.py", *args], user="10001:10001",
-            )
-            return result.exit_code == 0
-        except Exception:
-            return False
+        scripts = (
+            "/usr/local/share/dcc-web/apps/dcc-web/remote_maintenance.py",
+            "/opt/dcc/apps/dcc-web/remote_maintenance.py",
+        )
+        for script in scripts:
+            try:
+                result = container.exec_run(["python", script, *args], user="10001:10001")
+                if result.exit_code == 0:
+                    return True
+            except Exception:
+                continue
+        return False
 
     def update_blocker(self, container: Any, all_containers: list[Any] | None = None) -> str | None:
         reason = self._unsupported_reason(container, all_containers)

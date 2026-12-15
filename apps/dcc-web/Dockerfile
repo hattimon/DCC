@@ -26,6 +26,10 @@ COPY apps/container-updater/image_identity.py ./apps/container-updater/image_ide
 COPY apps/container-updater/updater.py ./apps/container-updater/updater.py
 COPY apps/dcc-remote-access/supervise.sh ./apps/dcc-remote-access/supervise.sh
 COPY apps/dcc-web ./apps/dcc-web
+# Compatibility for existing Container Updater 1.1.x remote-maintenance exec path
+# when /opt is not shadowed by a host mount.
+RUN mkdir -p /opt/dcc/apps \
+    && ln -s /usr/local/share/dcc-web/apps/dcc-web /opt/dcc/apps/dcc-web
 COPY --chmod=0755 apps/dcc-web/container-entrypoint.sh /usr/local/bin/dcc-web-entrypoint
 WORKDIR /usr/local/share/dcc-web/apps/dcc-web
 EXPOSE 8789
