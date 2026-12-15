@@ -21,6 +21,7 @@ RUN printf '%s\n' '#!/bin/sh' 'exec /opt/venv/bin/python "$@"' > /usr/local/bin/
     && chmod 0755 /usr/local/bin/python
 COPY dcc_catalog.py dcc-catalog.json ./
 COPY catalog/media ./catalog/media
+COPY apps/container-updater/image_identity.py ./apps/container-updater/image_identity.py
 COPY apps/container-updater/updater.py ./apps/container-updater/updater.py
 COPY apps/dcc-remote-access/supervise.sh ./apps/dcc-remote-access/supervise.sh
 COPY apps/dcc-web ./apps/dcc-web
