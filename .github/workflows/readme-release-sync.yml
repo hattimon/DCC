@@ -1,0 +1,101 @@
+name: Synchronize README release links
+
+on:
+  # Publications made with GITHUB_TOKEN don't dispatch release workflows.
+  workflow_run:
+    workflows:
+      - Build and publish DCC release
+      - Build and publish DCC Web image
+      - Build DCC Container Updater image
+    types: [completed]
+  release:
+    types: [published, edited]
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: readme-release-sync
+  cancel-in-progress: false
+
+jobs:
+  synchronize:
+    if: >-
+      github.repository == 'hattimon/DCC' &&
+      ((github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        (github.event.workflow_run.head_branch == 'main' ||
+         startsWith(github.event.workflow_run.head_branch, 'dcc-web-v') ||
+         startsWith(github.event.workflow_run.head_branch, 'v'))) ||
+       (github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft) ||
+       ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+        github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Only use code from main, never from the triggering run.
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Resolve verified releases and refresh README
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python tools/sync_readme_releases.py --write
+      - name: Open or update the README pull request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- README.md; then
+            echo "README release links are current."
+            exit 0
+          fi
+
+          branch="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?base=main&state=open&per_page=100" |
+            jq -sr --arg repo "$GITHUB_REPOSITORY" '
+              [.[][] | select(.head.repo.full_name == $repo and .user.login == "github-actions[bot]")
+                | .head.ref | select(test("^automation/readme-releases-[0-9]+-[0-9]+$"))] | first // empty')"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          directory=.
+          if [[ -n "$branch" ]]; then
+            git fetch --no-tags origin "refs/heads/$branch"
+            previous="$(git rev-parse FETCH_HEAD)"
+            directory="$RUNNER_TEMP/readme-sync-pr"
+            git worktree add --detach "$directory" "$previous"
+            git -C "$directory" merge --no-edit "$(git rev-parse HEAD)"
+            python tools/sync_readme_releases.py --write --readme "$directory/README.md"
+          else
+            previous="$(git rev-parse HEAD)"
+            branch="automation/readme-releases-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            new_pr=true
+          fi
+
+          if ! git -C "$directory" diff --quiet -- README.md; then
+            git -C "$directory" add -- README.md
+            git -C "$directory" commit -m "docs: synchronize DCC release links"
+          fi
+          if [[ "$(git -C "$directory" rev-parse HEAD)" == "$previous" ]]; then
+            echo "The open README pull request is current."
+            exit 0
+          fi
+          git -C "$directory" -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+            push origin "HEAD:refs/heads/$branch"
+          if [[ "${new_pr:-false}" == true ]]; then
+            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" \
+              --title "Docs: synchronize stable DCC release links" \
+              --body "Updates the README using the verified stable release of each DCC component. Review and merge through the required pr-gate check. Approve the Actions run from the PR if GitHub requests it."
+          fi
