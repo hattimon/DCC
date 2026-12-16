@@ -24,6 +24,7 @@ jobs:
       web: ${{ steps.paths.outputs.web }}
       updater: ${{ steps.paths.outputs.updater }}
       dependencies: ${{ steps.paths.outputs.dependencies }}
+      readme: ${{ steps.paths.outputs.readme }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -35,7 +36,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          desktop=false web=false updater=false dependencies=false
+          desktop=false web=false updater=false dependencies=false readme=false
           git diff --name-only --no-renames -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/dcc-changes"
           while IFS= read -r -d '' path; do
             case "$path" in
@@ -56,9 +57,35 @@ jobs:
             case "$path" in
               requirements-*.txt|apps/*/requirements.txt|apps/*/Dockerfile*) dependencies=true ;;
             esac
+            case "$path" in
+              README.md|tools/sync_readme_releases.py|tests/test_readme_release_sync.py|.github/workflows/readme-release-sync.yml|.github/workflows/dcc-checks.yml)
+                readme=true ;;
+            esac
           done < "$RUNNER_TEMP/dcc-changes"
-          printf 'desktop=%s\nweb=%s\nupdater=%s\ndependencies=%s\n' \
-            "$desktop" "$web" "$updater" "$dependencies" >> "$GITHUB_OUTPUT"
+          printf 'desktop=%s\nweb=%s\nupdater=%s\ndependencies=%s\nreadme=%s\n' \
+            "$desktop" "$web" "$updater" "$dependencies" "$readme" >> "$GITHUB_OUTPUT"
+
+  readme:
+    needs: scope
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.scope.outputs.readme == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Test release selection and validate README release links
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python -m unittest discover -s tests -p test_readme_release_sync.py -v
+          python tools/sync_readme_releases.py --check
 
   desktop:
     needs: scope
@@ -258,7 +285,7 @@ jobs:
 
   pr-gate:
     if: ${{ always() && github.event_name == 'pull_request' }}
-    needs: [scope, desktop, web, updater, secrets-and-workflows, dependencies]
+    needs: [scope, readme, desktop, web, updater, secrets-and-workflows, dependencies]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
