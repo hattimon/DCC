@@ -16,7 +16,7 @@ A cross-platform desktop control panel for managing Docker on Windows and Debian
 <!-- dcc-release-links:start -->
 [![Windows EXE v1.3.12](https://img.shields.io/badge/Windows-EXE%20v1.3.12-blue)](https://github.com/hattimon/DCC/releases/download/v1.3.12/DockerControlCenter-Setup-1.3.12.exe)
 [![Linux DEB v1.3.12](https://img.shields.io/badge/Linux-DEB%20v1.3.12-orange)](https://github.com/hattimon/DCC/releases/download/v1.3.12/DockerControlCenter_1.3.12_amd64.deb)
-[![DCC Web v0.3.9](https://img.shields.io/badge/DCC%20Web-v0.3.9-20bfc8?logo=docker&logoColor=white)](https://github.com/hattimon/DCC/releases/download/dcc-web-v0.3.9/DCC-Web-0.3.9-source.zip) [Download / Pobierz DCC Web](https://github.com/hattimon/DCC/releases/download/dcc-web-v0.3.9/DCC-Web-0.3.9-source.zip)
+[![DCC Web v0.3.9](https://img.shields.io/badge/DCC%20Web-v0.3.9-20bfc8?logo=docker&logoColor=white)](https://github.com/hattimon/DCC/releases/download/dcc-web-v0.3.9/DCC-Web-0.3.9-source.zip) 
 [![DCC Container Updater v1.1.11](https://img.shields.io/badge/DCC%20Container%20Updater-v1.1.11-2496ED?logo=docker&logoColor=white)](https://github.com/hattimon/DCC/releases/tag/updater-v1.1.11)
 
 DCC Web: Windows, macOS, Linux · Docker Compose.
