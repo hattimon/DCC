@@ -28,6 +28,7 @@ MANIFESTS = ", ".join((
 ADDRESS = "http://127.0.0.1:8788"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 OPTIONS = {"timeout": 12}
+TARGET_VERSION = (Path(__file__).resolve().parents[1] / "VERSION").read_text(encoding="utf-8").strip()
 
 
 def eventually(read, description, timeout=100):
@@ -175,8 +176,8 @@ def seed(panel):
     return session
 
 
-def assert_preserved(panel, session):
-    expect_version(panel, "1.1.11")
+def assert_preserved(panel, session, data):
+    expect_version(panel, TARGET_VERSION)
     sign_in(session)
     assert api(session, "/api/preferences")["theme"] == "blue"
     schedule = api(session, "/api/schedule")["config"]
@@ -184,7 +185,9 @@ def assert_preserved(panel, session):
     notification = api(session, "/api/notifications")
     assert notification["scan_errors"] and notification["language"] == "pl"
     assert panel.exec_run(["cat", "/data/qa-marker"]).output == b"retained"
-    assert any(mount["Destination"] == "/opt" and not mount["RW"] for mount in panel.attrs["Mounts"])
+    mounts = {mount["Destination"]: mount for mount in panel.attrs["Mounts"]}
+    assert mounts["/data"]["Name"] == data and mounts["/data"]["RW"]
+    assert not mounts["/opt"]["RW"]
 
 
 def manual_update(client, panel, pinned):
@@ -236,22 +239,23 @@ def main():
     good = descriptor(REPOSITORY, "good", arch)
     broken = descriptor(REPOSITORY, "broken", arch)
     good_ref = f"{IMAGE}@{good['digest']}"
-    retag(REPOSITORY, "latest", good, "upgrade-119")
+    retag(REPOSITORY, "latest", good, "in-panel-upgrade")
     client.images.pull(good_ref)
 
-    data = f"dcc-qa-119-{suffix}"
-    first = start_panel(client, IMAGE + ":1.1.9", data, readonly_opt=True)
-    expect_version(first, "1.1.9")
-    with seed(first) as session:
-        assert job(session, "/api/self-update/check")["update_available"]
-        assert job(session, "/api/self-update", expect_restart=True)["started"]
-        replacement = healthy_panel(client, first.id)
-        assert_preserved(replacement, session)
-        eventually(lambda: client.containers.get(HELPER).attrs["State"]["Status"] == "exited", "legacy helper exit")
-        expect_current(session)
-    print("PASS 1.1.9 -> 1.1.11 in-panel with /opt:ro and persisted settings", flush=True)
-    remove_container(client, HELPER)
-    remove_container(client, PANEL)
+    for source_version in ("1.1.9", "1.1.11"):
+        data = f"dcc-qa-{source_version.replace('.', '')}-{suffix}"
+        first = start_panel(client, f"{IMAGE}:{source_version}", data, readonly_opt=True)
+        expect_version(first, source_version)
+        with seed(first) as session:
+            assert job(session, "/api/self-update/check")["update_available"]
+            assert job(session, "/api/self-update", expect_restart=True)["started"]
+            replacement = healthy_panel(client, first.id)
+            assert_preserved(replacement, session, data)
+            eventually(lambda: client.containers.get(HELPER).attrs["State"]["Status"] == "exited", "update helper exit")
+            expect_current(session)
+        print(f"PASS {source_version} -> {TARGET_VERSION} in-panel with /opt:ro and persisted settings", flush=True)
+        remove_container(client, HELPER)
+        remove_container(client, PANEL)
 
     data = f"dcc-qa-110-{suffix}"
     first = start_panel(client, IMAGE + ":1.1.10", data, readonly_opt=False)
@@ -260,15 +264,16 @@ def main():
         remove_container(client, PANEL)
         first = start_panel(client, IMAGE + ":1.1.10", data, readonly_opt=True, expect_broken=True)
         replacement = manual_update(client, first, good_ref)
-        assert_preserved(replacement, session)
+        assert_preserved(replacement, session, data)
         expect_current(session)
-    print("PASS 1.1.10 -> 1.1.11 recovery with /opt:ro and persisted settings", flush=True)
+    print(f"PASS 1.1.10 -> {TARGET_VERSION} recovery with /opt:ro and persisted settings", flush=True)
     remove_container(client, HELPER)
     remove_container(client, PANEL)
 
     original = client.images.get(IMAGE + ":1.1.9")
     pinned = next(ref for ref in original.attrs["RepoDigests"] if ref.startswith(IMAGE + "@"))
-    first = start_panel(client, pinned, f"dcc-qa-pinned-{suffix}", readonly_opt=True)
+    data = f"dcc-qa-pinned-{suffix}"
+    first = start_panel(client, pinned, data, readonly_opt=True)
     with seed(first) as session:
         # Keep the original content available for a repeated test after removing
         # its named references, as in the actual containerd rollback.
@@ -281,14 +286,14 @@ def main():
         replacement = manual_update(client, first, good_ref)
         client.images.get(original.id).tag(IMAGE, "1.1.9")
         keeper.remove(v=False)
-        assert_preserved(replacement, session)
+        assert_preserved(replacement, session, data)
         assert replacement.attrs["Config"]["Image"] == good_ref
         current = client.images.get(replacement.attrs["Image"])
         for tag in current.attrs.get("RepoTags") or []:
             client.images.remove(tag, force=True, noprune=True)
         for ref in client.images.get(replacement.attrs["Image"]).attrs.get("RepoDigests") or []:
             client.images.remove(ref, force=True, noprune=True)
-        assert not client.images.get(replacement.attrs["Image"]).attrs.get("RepoDigests"), "RepoDigests must actually be empty on 1.1.11"
+        assert not client.images.get(replacement.attrs["Image"]).attrs.get("RepoDigests"), "Candidate RepoDigests must actually be empty"
         expect_current(session)
         print("PASS digest-pinned 1.1.9 with empty RepoDigests and manual recovery", flush=True)
         remove_container(client, HELPER)
@@ -301,7 +306,7 @@ def main():
         assert helper.wait(timeout=120)["StatusCode"] == 1
         restored = healthy_panel(client)
         assert restored.id == replacement.id
-        assert_preserved(restored, session)
+        assert_preserved(restored, session, data)
 
         first_check = job(session, "/api/self-update/check")
         assert first_check["retry_required"], first_check

@@ -6,7 +6,7 @@ cd /qa/src
 image=ghcr.io/hattimon/dcc-container-updater
 local_registry=localhost:443
 
-for input in registry:3 "$image:1.1.9" "$image:1.1.10"; do
+for input in registry:3 "$image:1.1.9" "$image:1.1.10" "$image:1.1.11" caddy:2 ghcr.io/hattimon/dcc-web:0.3.8 ghcr.io/hattimon/dcc-web:0.3.9; do
     docker image inspect "$input" >/dev/null
 done
 mkdir -p /qa/host-opt /qa/host-root
@@ -43,4 +43,10 @@ docker push "$local_registry/hattimon/dcc-identity-fixture:changed"
 
 docker run --name dcc-qa-driver --network host --add-host ghcr.io:127.0.0.1 \
     -v /var/run/docker.sock:/var/run/docker.sock -v /qa:/qa:ro \
-    -e REQUESTS_CA_BUNDLE=/qa/tls.crt dcc-updater-qa:good python -u /qa/src/tests/docker_self_update_smoke.py
+    -e REQUESTS_CA_BUNDLE=/qa/tls.crt --entrypoint /bin/sh dcc-updater-qa:good -ec '
+        python -u /qa/src/tests/docker_self_update_smoke.py
+        python -u /qa/src/tests/docker_web_https_smoke.py \
+            --old-image ghcr.io/hattimon/dcc-web:0.3.8 \
+            --target-image ghcr.io/hattimon/dcc-web:0.3.9 --expected-version 0.3.9 \
+            --local-images --verify-data-rollback
+    '

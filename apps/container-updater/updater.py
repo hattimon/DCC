@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import base64
 import copy
+import hashlib
 import json
 import logging
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import subprocess
 import tarfile
@@ -38,6 +40,87 @@ SELF_IMAGE = "ghcr.io/hattimon/dcc-container-updater:latest"
 SELF_UPDATE_HELPER_NAME = "dcc-updater-self-update-helper"
 SELF_UPDATE_HANDOFF_SECONDS = 600
 DCC_WEB_IMAGE = "ghcr.io/hattimon/dcc-web"
+DCC_WEB_BACKUP_LIMIT = 256 * 1024 * 1024
+DCC_WEB_BACKUP_ERROR = "Bezpieczna aktualizacja DCC Web wymaga wyłącznego lokalnego wolumenu /data i zweryfikowanej kopii danych."
+DCC_WEB_RESTORE_ERROR = "Nie udało się przywrócić zweryfikowanej kopii danych DCC Web. Zachowano kopię; wymagana interwencja."
+DCC_WEB_BACKUP_SPACE = "Za mało wolnego miejsca na bezpieczną kopię DCC Web."
+DCC_WEB_STOP_UNVERIFIED = "Nie można potwierdzić stanu DCC Web po poleceniu zatrzymania. Zachowano kopię; sprawdź stan kontenera."
+# Run only in a temporary, network-isolated container using the original Web image.
+# No Docker socket, host mounts or application credentials are passed to this helper.
+DCC_WEB_RESTORE_SCRIPT = r"""
+import hashlib, os, shutil, sqlite3, sys, tarfile, tempfile
+from pathlib import Path, PurePosixPath
+
+root = Path(sys.argv[1])
+archive = Path(sys.argv[2])
+expected = sys.argv[3]
+with archive.open('rb') as stream:
+    if hashlib.file_digest(stream, 'sha256').hexdigest() != expected:
+        raise RuntimeError('backup checksum mismatch')
+if root.is_symlink() or not root.is_dir():
+    raise RuntimeError('invalid data root')
+stage = Path(tempfile.mkdtemp(prefix='.dcc-restore-', dir=root))
+try:
+    with tarfile.open(archive, 'r:') as tar:
+        seen = set()
+        total = 0
+        members = tar.getmembers()
+        if len(members) > 20000:
+            raise RuntimeError('too many backup members')
+        for member in members:
+            path = PurePosixPath(member.name)
+            if (not path.parts or path.parts[0] != 'data' or '..' in path.parts
+                or path.is_absolute() or chr(92) in member.name or ':' in member.name
+                or path.as_posix().casefold() in seen or not (member.isfile() or member.isdir())
+                or member.issparse() or member.mode & 0o7000 or member.size < 0):
+                raise RuntimeError('invalid backup member')
+            seen.add(path.as_posix().casefold())
+            total += member.size
+        if total > 256 * 1024 * 1024 or 'data/dcc-web.sqlite3' not in seen:
+            raise RuntimeError('invalid backup size or missing database')
+        if shutil.disk_usage(root).free < total + 16 * 1024 * 1024:
+            raise RuntimeError('insufficient restore space')
+        # All paths and types have been checked. Preserve numeric ownership and modes.
+        tar.extractall(stage, members=members, numeric_owner=True, filter='fully_trusted')
+        metadata = tar.getmember('data')
+        if not metadata.isdir():
+            raise RuntimeError('missing backup data directory')
+    restored = stage / 'data'
+    db = sqlite3.connect((restored / 'dcc-web.sqlite3').as_uri() + '?mode=ro&immutable=1', uri=True)
+    try:
+        if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
+            raise RuntimeError('restored database invalid')
+    finally:
+        db.close()
+    # Do not touch the live volume until the complete replacement tree is staged.
+    failed = stage / 'previous'
+    failed.mkdir(mode=0o700)
+    original = [item for item in root.iterdir() if item != stage]
+    moved_old, moved_new = [], []
+    root_stat = root.stat()
+    try:
+        for item in original:
+            item.rename(failed / item.name)
+            moved_old.append(item.name)
+        for item in restored.iterdir():
+            item.rename(root / item.name)
+            moved_new.append(item.name)
+        os.chown(root, metadata.uid, metadata.gid)
+        os.chmod(root, metadata.mode & 0o777)
+    except BaseException:
+        for name in reversed(moved_new):
+            (root / name).rename(restored / name)
+        for name in reversed(moved_old):
+            (failed / name).rename(root / name)
+        os.chown(root, root_stat.st_uid, root_stat.st_gid)
+        os.chmod(root, root_stat.st_mode & 0o777)
+        raise
+    # The verified backup remains in the Updater's private persistent storage.
+    shutil.rmtree(stage)
+except BaseException:
+    # Preserve staging/previous data for manual recovery if any step failed.
+    raise
+"""
 DCC_WEB_PROXY_LABEL = "io.dcc.web.proxy"
 DCC_WEB_PROXY_ALIAS = "dcc-web-upstream"
 DCC_REMOTE_LABEL = "io.dcc.remote-access"
@@ -2407,7 +2490,7 @@ class UpdateService:
         return path.suffix.lower() in {".db", ".sqlite", ".sqlite3"} and path.stat().st_size > 0
 
     @staticmethod
-    def _verify_sqlite_copy(db_path: Path, verified_dir: Path) -> None:
+    def _verify_sqlite_copy(db_path: Path, verified_dir: Path) -> Path:
         """Verify SQLite integrity (including active WAL replay) on an isolated copy."""
         clean_copy = verified_dir / f"verified-{secrets.token_hex(6)}.sqlite"
         src = None
@@ -2427,6 +2510,7 @@ class UpdateService:
             if rows != [("ok",)]:
                 summary = "; ".join(str(row[0]) for row in rows[:3])
                 raise RuntimeError(f"SQLite integrity_check failed for {db_path.name}: {summary}")
+            return clean_copy
         except sqlite3.DatabaseError as exc:
             raise RuntimeError(f"SQLite backup verification failed for {db_path.name}: {exc}") from exc
         finally:
@@ -2438,23 +2522,40 @@ class UpdateService:
                         pass
 
     @staticmethod
-    def _online_sqlite_snapshot(container: Any, container_path: str, destination: Path) -> bool:
+    def _online_sqlite_snapshot(container: Any, container_path: str, destination: Path, *, user: str | None = None) -> bool:
         """Use Python's SQLite online backup API inside a running container when available."""
         exec_run = getattr(container, "exec_run", None)
         if not callable(exec_run):
             return False
-        script = (
-            "import base64, os, sqlite3, sys, tempfile; "
-            "src_path = sys.argv[1]; "
-            "fd, tmp = tempfile.mkstemp(suffix='.sqlite'); os.close(fd); "
-            "src = sqlite3.connect(src_path, timeout=10.0); "
-            "dst = sqlite3.connect(tmp, timeout=10.0); "
-            "src.backup(dst); dst.commit(); dst.close(); src.close(); "
-            "data = open(tmp, 'rb').read(); os.unlink(tmp); "
-            "sys.stdout.buffer.write(base64.b64encode(data))"
-        )
+        script = """
+import base64
+import sqlite3
+import sys
+import tempfile
+import time
+from contextlib import closing
+from pathlib import Path
+
+source = Path(sys.argv[1]).as_uri() + '?mode=ro'
+limit = int(sys.argv[2])
+deadline = time.monotonic() + 120
+
+def check_deadline(status, remaining, total):
+    if time.monotonic() > deadline:
+        raise TimeoutError('SQLite backup took too long')
+
+with tempfile.TemporaryDirectory(prefix='dcc-sqlite-') as directory:
+    snapshot = Path(directory) / 'snapshot.sqlite'
+    with closing(sqlite3.connect(source, uri=True, timeout=10.0)) as src:
+        with closing(sqlite3.connect(snapshot)) as dst:
+            src.backup(dst, pages=256, progress=check_deadline)
+    if snapshot.stat().st_size > limit:
+        raise ValueError('SQLite snapshot exceeds the backup limit')
+    sys.stdout.buffer.write(base64.b64encode(snapshot.read_bytes()))
+"""
         try:
-            res = exec_run(["python", "-c", script, container_path])
+            command = ["python", "-c", script, container_path, str(DCC_WEB_BACKUP_LIMIT)]
+            res = exec_run(command, **({"user": user} if user else {}))
         except Exception:
             return False
         exit_code = getattr(res, "exit_code", None)
@@ -2470,9 +2571,9 @@ class UpdateService:
         destination.write_bytes(raw)
         return True
 
-    def _verify_and_finalize_backup_tar(self, container: Any, tar_path: Path) -> None:
+    def _verify_and_finalize_backup_tar(self, container: Any, tar_path: Path, *, web_snapshot: str | None = None) -> None:
         """Validate tar structure and prove SQLite integrity (including active WAL)."""
-        with tempfile.TemporaryDirectory(prefix="dcc-backup-verify-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="dcc-backup-verify-", dir=tar_path.parent if web_snapshot else None) as tmp:
             root = Path(tmp) / "extracted"
             verified_dir = Path(tmp) / "verified"
             root.mkdir()
@@ -2483,6 +2584,8 @@ class UpdateService:
                     members = archive.getmembers()
                     if not members:
                         raise RuntimeError("Archiwum kopii katalogu /data jest puste.")
+                    if web_snapshot:
+                        self._validate_web_archive(members, container)
                     for member in members:
                         if not member.isfile():
                             continue
@@ -2514,6 +2617,17 @@ class UpdateService:
                     continue
                 if not self._is_sqlite_file(file_path):
                     continue
+                if web_snapshot:
+                    # For a live Web panel always use the online backup API.
+                    # After stopping it, normalize the quiesced DB and its WAL.
+                    if web_snapshot == "online":
+                        snap_path = verified_dir / f"online-{secrets.token_hex(6)}.sqlite"
+                        if not self._online_sqlite_snapshot(container, "/" + rel_name, snap_path, user=self._web_backup_user(container)):
+                            raise RuntimeError(DCC_WEB_BACKUP_ERROR)
+                        file_path = snap_path
+                    replacements[rel_name] = self._verify_sqlite_copy(file_path, verified_dir)
+                    drop_members.update(f"{rel_name}{suffix}" for suffix in ("-wal", "-shm", "-journal"))
+                    continue
                 try:
                     self._verify_sqlite_copy(file_path, verified_dir)
                 except RuntimeError:
@@ -2538,9 +2652,9 @@ class UpdateService:
                                 continue
                             if rel_key in replacements:
                                 snap = replacements[rel_key]
-                                info = tarfile.TarInfo(name=member.name)
+                                info = copy.copy(member)
                                 info.size = snap.stat().st_size
-                                info.mode = member.mode or 0o600
+                                info.pax_headers = {k: v for k, v in member.pax_headers.items() if k != "size"}
                                 with snap.open("rb") as fh:
                                     new_arc.addfile(info, fh)
                             elif member.isfile():
@@ -2550,27 +2664,148 @@ class UpdateService:
                                         new_arc.addfile(member, src_f)
                             else:
                                 new_arc.addfile(member)
+                    if web_snapshot:
+                        with tarfile.open(rebuilt, "r:") as final:
+                            self._validate_web_archive(final.getmembers(), container)
+                            for rel_name, snapshot in replacements.items():
+                                entry = final.extractfile(rel_name)
+                                if entry is None:
+                                    raise RuntimeError(DCC_WEB_BACKUP_ERROR)
+                                with entry, snapshot.open("rb") as source:
+                                    if hashlib.file_digest(entry, "sha256").digest() != hashlib.file_digest(source, "sha256").digest():
+                                        raise RuntimeError(DCC_WEB_BACKUP_ERROR)
                     rebuilt.replace(tar_path)
                 finally:
                     rebuilt.unlink(missing_ok=True)
 
-    def _backup_panel_data(self, container: Any) -> Path | None:
-        """Archive /data from DCC Container Updater and verify consistency before replacement."""
+    @staticmethod
+    def _web_backup_user(container: Any) -> str:
+        # Official Web images drop root privileges in their entrypoint.
+        configured = str((container.attrs.get("Config") or {}).get("User") or "")
+        return configured if configured not in {"", "root", "root:root", "0", "0:0"} else "10001:10001"
+
+    @staticmethod
+    def _validate_web_archive(members: list[tarfile.TarInfo], container: Any) -> None:
+        seen: dict[str, tarfile.TarInfo] = {}
+        for member in members:
+            path = PurePosixPath(member.name)
+            key = path.as_posix().casefold()
+            if (not path.parts or path.parts[0] != "data" or ".." in path.parts
+                    or path.is_absolute() or chr(92) in member.name or ":" in member.name
+                    or key in seen or not (member.isfile() or member.isdir())
+                    or member.issparse() or member.mode & 0o7000 or member.size < 0
+                    or any(part.rstrip(" .") != part for part in path.parts)):
+                raise RuntimeError(DCC_WEB_BACKUP_ERROR)
+            seen[key] = member
+        env = (container.attrs.get("Config") or {}).get("Env") or []
+        external_key = any(isinstance(v, str) and v.startswith("DCC_WEB_MASTER_KEY=") and v.partition("=")[2] for v in env)
+        if (len(members) > 20000 or sum(m.size for m in members) > DCC_WEB_BACKUP_LIMIT
+                or "data" not in seen or not seen["data"].isdir()
+                or "data/dcc-web.sqlite3" not in seen or not seen["data/dcc-web.sqlite3"].isfile()
+                or seen["data/dcc-web.sqlite3"].size < 100
+                or (not external_key and ("data/master-key" not in seen or not seen["data/master-key"].isfile()
+                    or seen["data/master-key"].size == 0))):
+            raise RuntimeError(DCC_WEB_BACKUP_ERROR)
+
+    def _web_data_volume(self, container: Any, all_containers: list[Any]) -> str:
+        """Scope restore to one exclusive, ordinary local Docker volume."""
+        mounts = container.attrs.get("Mounts") or []
+        data = [m for m in mounts if m.get("Destination") == "/data"]
+        env = (container.attrs.get("Config") or {}).get("Env") or []
+        cmd = (container.attrs.get("Config") or {}).get("Cmd") or []
+        if (len(data) != 1 or data[0].get("Type") != "volume" or not data[0].get("Name")
+                or not data[0].get("RW") or any(str(m.get("Destination", "")).startswith("/data/") for m in mounts)
+                or any(str(v).startswith("DCC_WEB_DATA=") and v != "DCC_WEB_DATA=/data" for v in env)
+                or any(str(v).startswith("--data=") and v != "--data=/data" for v in cmd)
+                or ("--data" in cmd and (cmd.index("--data") + 1 >= len(cmd) or cmd[cmd.index("--data") + 1] != "/data"))):
+            raise RuntimeError(DCC_WEB_BACKUP_ERROR)
+        name = data[0]["Name"]
+        volume = self.client.volumes.get(name)
+        if volume.attrs.get("Driver") != "local" or volume.attrs.get("Scope") != "local" or volume.attrs.get("Options"):
+            raise RuntimeError(DCC_WEB_BACKUP_ERROR)
+        source = str(data[0].get("Source") or "").rstrip("/")
+        for other in all_containers:
+            if other.id == container.id:
+                continue
+            for mount in other.attrs.get("Mounts") or []:
+                peer = str(mount.get("Source") or "").rstrip("/")
+                if (mount.get("Type") == "volume" and mount.get("Name") == name
+                        or peer and source and (peer == source or peer.startswith(source + "/")
+                            or source.startswith(peer + "/")) and mount.get("RW", True)):
+                    raise RuntimeError(DCC_WEB_BACKUP_ERROR)
+        return name
+
+    def _restore_web_data(self, container: Any, volume_name: str, archive: Path, checksum: str) -> None:
+        """Restore only the validated Web data volume while all application writers are stopped."""
+        container.reload()
+        if (container.attrs.get("State") or {}).get("Status") != "exited":
+            raise RuntimeError(DCC_WEB_RESTORE_ERROR)
+        peers = self.client.containers.list(all=True, ignore_removed=True)
+        if self._web_data_volume(container, peers) != volume_name:
+            raise RuntimeError(DCC_WEB_RESTORE_ERROR)
+        with archive.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != checksum:
+                raise RuntimeError(DCC_WEB_RESTORE_ERROR)
+        old_image_id = str(container.attrs.get("Image") or "")
+        if not old_image_id:
+            raise RuntimeError(DCC_WEB_RESTORE_ERROR)
+        helper = None
+        try:
+            helper = self.client.containers.create(
+                old_image_id, entrypoint=["python"], command=["-c", DCC_WEB_RESTORE_SCRIPT, "/data", "/tmp/dcc-web-backup.tar", checksum],
+                user="0:0", network_mode="none", network_disabled=True,
+                volumes={volume_name: {"bind": "/data", "mode": "rw"}},
+                cap_drop=["ALL"], cap_add=["CHOWN", "DAC_OVERRIDE", "FOWNER"],
+                security_opt=["no-new-privileges:true"], healthcheck={"test": ["NONE"]},
+                labels={"com.hattimon.dcc-web-data-restore": "1"}, detach=True,
+            )
+            with tempfile.TemporaryFile(dir=archive.parent) as payload:
+                with tarfile.open(fileobj=payload, mode="w") as tar:
+                    info = tarfile.TarInfo("dcc-web-backup.tar")
+                    info.size = archive.stat().st_size
+                    info.mode = 0o600
+                    with archive.open("rb") as source:
+                        tar.addfile(info, source)
+                payload.seek(0)
+                if not helper.put_archive("/tmp", payload):
+                    raise RuntimeError(DCC_WEB_RESTORE_ERROR)
+            helper.start()
+            result = helper.wait(timeout=max(120, self.wait_seconds))
+            if result.get("StatusCode") != 0:
+                raise RuntimeError(DCC_WEB_RESTORE_ERROR)
+        finally:
+            if helper is not None:
+                helper.remove(force=True, v=False)
+
+    def _backup_panel_data(self, container: Any, *, web_snapshot: str | None = None) -> Path | None:
+        """Archive /data and verify consistency before replacement."""
         if not self.backup_directory:
+            if web_snapshot:
+                raise RuntimeError(DCC_WEB_BACKUP_ERROR)
             return None
         mounts = container.attrs.get("Mounts") or []
         if not any(str(mount.get("Destination") or "") == "/data" for mount in mounts):
+            if web_snapshot:
+                raise RuntimeError(DCC_WEB_BACKUP_ERROR)
             return None
-        self.backup_directory.mkdir(parents=True, exist_ok=True)
+        self.backup_directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if web_snapshot:
+            if self.backup_directory.is_symlink():
+                raise RuntimeError(DCC_WEB_BACKUP_ERROR)
+            os.chmod(self.backup_directory, 0o700)
+        if web_snapshot and shutil.disk_usage(self.backup_directory).free < 4 * DCC_WEB_BACKUP_LIMIT + 64 * 1024 * 1024:
+            raise RuntimeError(DCC_WEB_BACKUP_SPACE)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         short_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(getattr(container, "id", ""))[:12]) or "panel"
-        final_path = self.backup_directory / f"dcc-updater-data-{short_id}-{stamp}.tar"
+        prefix = "dcc-web-data" if web_snapshot else "dcc-updater-data"
+        suffix = f"-{web_snapshot}-{secrets.token_hex(4)}" if web_snapshot else ""
+        final_path = self.backup_directory / f"{prefix}-{short_id}-{stamp}{suffix}.tar"
         temp_path = self.backup_directory / f".tmp-{short_id}-{stamp}-{secrets.token_hex(4)}.tar"
         max_bytes = 256 * 1024 * 1024
         written = 0
         try:
             stream, _stat = container.get_archive("/data")
-            with temp_path.open("wb") as handle:
+            with open(temp_path, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as handle:
                 for chunk in stream:
                     if not chunk:
                         continue
@@ -2580,7 +2815,9 @@ class UpdateService:
                     handle.write(chunk)
             if written == 0:
                 raise RuntimeError("Archiwum kopii katalogu /data jest puste.")
-            self._verify_and_finalize_backup_tar(container, temp_path)
+            self._verify_and_finalize_backup_tar(container, temp_path, web_snapshot=web_snapshot)
+            if web_snapshot and temp_path.stat().st_size > DCC_WEB_BACKUP_LIMIT:
+                raise RuntimeError(DCC_WEB_BACKUP_ERROR)
             try:
                 os.chmod(temp_path, 0o600)
             except OSError:
@@ -2592,6 +2829,8 @@ class UpdateService:
                 temp_path.unlink(missing_ok=True)
             except OSError:
                 pass
+            if web_snapshot:
+                raise RuntimeError(f"{DCC_WEB_BACKUP_ERROR} ({type(exc).__name__})") from exc
             raise RuntimeError(
                 f"Nie udało się wykonać automatycznej kopii zapasowej /data przed podmianą panelu ({_safe_exception_summary(exc)})."
             ) from exc
@@ -2618,9 +2857,18 @@ class UpdateService:
         image = str(((container.attrs.get("Config") or {}).get("Image")) or "")
         all_containers = None
         attachments, remote = {}, None
-        if normalized_repository(image) == normalized_repository(DCC_WEB_IMAGE):
+        protected_web = normalized_repository(image) == normalized_repository(DCC_WEB_IMAGE)
+        web_volume = None
+        if protected_web:
+            if normalized_repository(target_image) != normalized_repository(DCC_WEB_IMAGE):
+                raise RuntimeError(DCC_WEB_BACKUP_ERROR)
+            if (update_instructions or {}).get("config") or (update_instructions or {}).get("host_config"):
+                raise RuntimeError(DCC_WEB_BACKUP_ERROR)
             all_containers = self.client.containers.list(all=True, ignore_removed=True)
             attachments, remote = self._dcc_web_attachments(container, all_containers)
+            web_volume = self._web_data_volume(container, all_containers)
+            if (container.attrs.get("State") or {}).get("Status") != "running":
+                raise RuntimeError(DCC_WEB_BACKUP_ERROR)
         reason = self._unsupported_reason(container, all_containers)
         pause_tunnel = bool(
             remote and reason in {None, DCC_REMOTE_STOP_REQUIRED}
@@ -2654,6 +2902,23 @@ class UpdateService:
         if external_panel:
             _expected_image_id = _expected_image_id or str(getattr(target_image_object, "id", "") or "") or None
         backup_archive = self._backup_panel_data(container) if external_panel else None
+        web_checksum = None
+        if protected_web:
+            target_id = str(getattr(target_image_object, "id", "") or "")
+            health = target_image_config.get("Healthcheck") or {}
+            if not target_id or (_expected_image_id and _expected_image_id != target_id) or not health.get("Test") or health["Test"] == ["NONE"]:
+                raise RuntimeError(DCC_WEB_BACKUP_ERROR)
+            _expected_image_id = target_id
+            self.client.images.get(container.attrs["Image"])
+            # Preflight a live, online SQLite backup before stopping anything.
+            backup_archive = self._backup_panel_data(container, web_snapshot="online")
+            try:
+                disk = container.exec_run(["python", "-c", "import shutil; print(shutil.disk_usage('/data').free)"], user=self._web_backup_user(container))
+                sufficient = disk.exit_code == 0 and int(disk.output.strip()) >= 4 * backup_archive.stat().st_size + 64 * 1024 * 1024
+            except Exception:
+                sufficient = False
+            if not sufficient:
+                raise RuntimeError(DCC_WEB_BACKUP_SPACE)
         nonce = None
         if pause_tunnel:
             labels = target_image_config.get("Labels") or {}
@@ -2682,15 +2947,34 @@ class UpdateService:
         disconnected = []
         replacement = None
         created_id = None
-        stopped = renamed = False
+        stopped = renamed = replacement_start_attempted = data_restored = False
         try:
             if nonce:
                 if not self._remote_update_control(container, "pause", nonce, _expected_image_id):
                     raise RuntimeError(DCC_REMOTE_STOP_REQUIRED)
                 self._verify_remote_networks(container, sidecar, managed_networks[ingress][0])
             if was_running:
-                container.stop(timeout=15)
+                try:
+                    container.stop(timeout=15)
+                except Exception:
+                    if protected_web:
+                        # The engine may have completed the stop before losing its reply.
+                        try:
+                            container.reload()
+                        except Exception as inspect_exc:
+                            raise RuntimeError(DCC_WEB_STOP_UNVERIFIED) from inspect_exc
+                        stopped = (container.attrs.get("State") or {}).get("Status") == "exited"
+                    raise
                 stopped = True
+            if protected_web:
+                container.reload()
+                if (container.attrs.get("State") or {}).get("Status") != "exited":
+                    raise RuntimeError(DCC_WEB_BACKUP_ERROR)
+                if self._web_data_volume(container, self.client.containers.list(all=True, ignore_removed=True)) != web_volume:
+                    raise RuntimeError(DCC_WEB_BACKUP_ERROR)
+                backup_archive = self._backup_panel_data(container, web_snapshot="offline")
+                with backup_archive.open("rb") as stream:
+                    web_checksum = hashlib.file_digest(stream, "sha256").hexdigest()
             container.rename(backup_name)
             renamed = True
             for network, aliases in managed_networks.values():
@@ -2706,7 +2990,14 @@ class UpdateService:
                 network.connect(replacement, aliases=aliases)
             if _expected_image_id and str(replacement.attrs.get("Image") or "") != _expected_image_id:
                 raise RuntimeError("Nowy kontener nie używa przypiętego obrazu aktualizacji; wycofano podmianę.")
+            if protected_web:
+                actual = [m for m in replacement.attrs.get("Mounts") or [] if m.get("Destination") == "/data"]
+                check = (replacement.attrs.get("Config") or {}).get("Healthcheck") or {}
+                if (len(actual) != 1 or actual[0].get("Type") != "volume" or actual[0].get("Name") != web_volume
+                        or not actual[0].get("RW") or not check.get("Test") or check["Test"] == ["NONE"]):
+                    raise RuntimeError(DCC_WEB_BACKUP_ERROR)
             if was_running or (_allow_self and _start_replacement):
+                replacement_start_attempted = True
                 replacement.start()
                 self._wait_until_healthy(replacement)
             tunnel_result = ""
@@ -2716,6 +3007,8 @@ class UpdateService:
             elif remote and was_running and self._remote_update_control(replacement, "adopt-recovery", container.id):
                 tunnel_result = DCC_REMOTE_RESUMING
             backup_note = f" Kopia danych: {backup_archive.name}." if backup_archive else ""
+            if web_checksum:
+                backup_note += f" SHA-256: {web_checksum}."
             try:
                 container.remove(v=False)
                 return f"Zaktualizowano do {target_image}; wolumeny i konfiguracja zostały zachowane.{backup_note}{tunnel_result}"
@@ -2749,6 +3042,14 @@ class UpdateService:
                 except Exception as cleanup_exc:
                     if not self._is_docker_not_found(cleanup_exc):
                         rollback_errors.append(cleanup_exc)
+            if protected_web and replacement_start_attempted and not rollback_errors:
+                try:
+                    if not backup_archive or not web_checksum or not web_volume:
+                        raise RuntimeError(DCC_WEB_RESTORE_ERROR)
+                    self._restore_web_data(container, web_volume, backup_archive, web_checksum)
+                    data_restored = True
+                except Exception as rollback_exc:
+                    rollback_errors.append(rollback_exc)
             for network, aliases in disconnected:
                 try:
                     network.connect(container, aliases=aliases)
@@ -2759,10 +3060,10 @@ class UpdateService:
                     container.rename(original_name)
                 except Exception as rollback_exc:
                     rollback_errors.append(rollback_exc)
-            if stopped:
+            if stopped and (not protected_web or not rollback_errors):
                 try:
                     container.start()
-                    if nonce:
+                    if nonce or protected_web:
                         self._wait_until_healthy(container)
                 except Exception as rollback_exc:
                     rollback_errors.append(rollback_exc)
@@ -2773,9 +3074,10 @@ class UpdateService:
                     f"; diagnostyka nowego kontenera: {replacement_failure_details}"
                     if replacement_failure_details else ""
                 )
+                recovery = f" Kopia danych: {backup_archive.name}." if protected_web and backup_archive else ""
                 raise RuntimeError(
                     f"{reason} ({_safe_exception_summary(exc)}); przywrócenie starego kontenera wymaga interwencji "
-                    f"({_safe_exception_summary(rollback_exc)}){diagnostics}."
+                    f"({_safe_exception_summary(rollback_exc)}){diagnostics}.{recovery}"
                 ) from exc
             tunnel_result = ""
             if nonce:
@@ -2787,6 +3089,8 @@ class UpdateService:
                     + tunnel_result
                 ) from exc
             failure = _safe_exception_summary(exc)
+            if data_restored and backup_archive:
+                failure += f"; przywrócono kopię danych {backup_archive.name}"
             if replacement_failure_details:
                 failure += f"; diagnostyka nowego kontenera: {replacement_failure_details}"
             raise RuntimeError(f"Aktualizacja nie powiodła się; przywrócono poprzedni kontener ({failure}).{tunnel_result}") from exc

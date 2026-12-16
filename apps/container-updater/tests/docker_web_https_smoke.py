@@ -17,6 +17,7 @@ import socket
 import ssl
 import sys
 import tarfile
+import tempfile
 import time
 from unittest.mock import patch
 from urllib.parse import urlencode
@@ -153,6 +154,8 @@ def main():
     parser.add_argument('--target-image', default='ghcr.io/hattimon/dcc-web:0.1.8')
     parser.add_argument('--expected-version', default='0.1.8')
     parser.add_argument('--local-target', action='store_true', help='Use an already-built release candidate')
+    parser.add_argument('--local-images', action='store_true', help='Use only images already present; do not pull or retag')
+    parser.add_argument('--verify-data-rollback', action='store_true', help='Exercise committed SQLite changes and files during a rejected replacement')
     parser.add_argument('--expect-remote-access', action='store_true')
     parser.add_argument('--with-remote-access', action='store_true', help='Attach a stopped managed zrok sidecar')
     parser.add_argument('--with-tunnel-resume', action='store_true', help='Exercise active tunnel handoff with a synthetic provider and local target image')
@@ -183,11 +186,15 @@ def main():
     runner = client.containers.get(os.environ['HOSTNAME']) if os.getenv('DCC_QA_IN_CONTAINER') else None
     old_image, target = args.old_image, args.target_image
     qa_images = []
-    service = UpdateService(client, wait_seconds=90)
+    backups = tempfile.TemporaryDirectory(prefix='dcc-web-update-qa-')
+    service = UpdateService(client, wait_seconds=90, backup_directory=Path(backups.name) / 'backups')
     try:
         for image in ('caddy:2',) if args.with_tunnel_resume else (old_image, 'caddy:2'):
-            client.images.pull(image)
-        if args.local_target:
+            if args.local_images:
+                client.images.get(image)
+            else:
+                client.images.pull(image)
+        if args.local_target or args.local_images:
             client.images.get(target)
         else:
             client.images.pull(target)
@@ -362,11 +369,37 @@ with closing(remote.client_factory()) as client:
             assert candidate['target_image'] == target, candidate
         # Inject an unhealthy replacement once and verify the real Docker
         # rollback restores the old container and the HTTPS DNS alias.
+        def qa_exec(item, code):
+            result = item.exec_run(['python', '-c', code], user='10001:10001')
+            assert result.exit_code == 0, 'QA data operation failed'
+            return result.output.strip()
+        def verify_qa_data(item):
+            assert qa_exec(item, "import sqlite3; from pathlib import Path; "
+                "db=sqlite3.connect('/data/dcc-web.sqlite3'); "
+                "assert db.execute('select value from dcc_qa_rollback_marker').fetchall()==[('before',)]; "
+                "assert db.execute('PRAGMA integrity_check').fetchall()==[('ok',)]; "
+                "assert not Path('/data/qa-failed-migration').exists(); "
+                "assert Path('/data/qa-config').read_text()=='before'; print('ok')") == b'ok'
+        if args.verify_data_rollback:
+            qa_exec(web, "import sqlite3; from pathlib import Path; "
+                "db=sqlite3.connect('/data/dcc-web.sqlite3'); "
+                "db.execute('create table dcc_qa_rollback_marker(value text)'); "
+                "db.execute(\"insert into dcc_qa_rollback_marker values ('before')\"); db.commit(); "
+                "Path('/data/qa-config').write_text('before')")
+            original_key = archive_file(web, '/data/master-key')
+            assert original_key
+            verify_qa_data(web)
         wait_for_health = service._wait_until_healthy
 
         def reject_replacement(item):
             if item.id == old_id:
                 return wait_for_health(item)
+            if args.verify_data_rollback:
+                wait_for_health(item)
+                qa_exec(item, "import sqlite3; from pathlib import Path; "
+                    "db=sqlite3.connect('/data/dcc-web.sqlite3'); "
+                    "db.execute(\"update dcc_qa_rollback_marker set value='after'\"); db.commit(); "
+                    "Path('/data/qa-config').write_text('after'); Path('/data/qa-failed-migration').write_text('new')")
             raise RuntimeError('synthetic health failure')
 
         with patch.object(service, '_wait_until_healthy', side_effect=reject_replacement):
@@ -378,6 +411,9 @@ with closing(remote.client_factory()) as client:
                 raise AssertionError('Rollback was not exercised')
         web = client.containers.get(name)
         assert web.id == old_id
+        if args.verify_data_rollback:
+            verify_qa_data(web)
+            assert archive_file(web, '/data/master-key') == original_key
         if remote_name:
             assert 'dcc-remote-panel' in web.attrs['NetworkSettings']['Networks'][remote_panel]['Aliases']
         service._wait_until_healthy(web)
@@ -387,6 +423,10 @@ with closing(remote.client_factory()) as client:
         service.update_one(web, target, _image_already_pulled=True)
         web = client.containers.get(name)
         assert web.id != old_id and web.attrs['Config']['Image'] == target
+        if args.verify_data_rollback:
+            verify_qa_data(web)
+            assert archive_file(web, '/data/master-key') == original_key
+            assert len(list((Path(backups.name) / 'backups').glob('*-offline-*.tar'))) == 2
         assert next(m for m in web.attrs['Mounts'] if m['Destination']=='/data')['Name'] == volumes[0].name
         assert web.attrs['NetworkSettings']['Ports']['8789/tcp'][0]['HostPort'] == str(web_port)
         assert web.attrs['HostConfig']['ReadonlyRootfs'] is True
@@ -476,7 +516,8 @@ with closing(remote.client_factory()) as client:
             'remote_access_verified':args.expect_remote_access,'remote_network_preserved':bool(remote_name),
             'synthetic_tunnel_resumed':synthetic_tunnel,
             'legacy_stopped_tunnel_recovered':args.with_legacy_stopped_tunnel,
-            'official_catalog_verified':args.verify_catalog}))
+            'official_catalog_verified':args.verify_catalog,
+            'sqlite_and_files_rollback':args.verify_data_rollback}))
     finally:
         if project:
             project.remove(force=True, v=False)
@@ -504,6 +545,7 @@ with closing(remote.client_factory()) as client:
         for volume in reversed(volumes): volume.remove()
         for image in reversed(qa_images): client.images.remove(image, force=True)
         client.close()
+        backups.cleanup()
 
 
 if __name__ == '__main__':

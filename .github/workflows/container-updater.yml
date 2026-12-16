@@ -90,7 +90,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Run 1.1.9 and 1.1.10 migrations against the native Docker engine
+      - name: Verify native Updater migrations and Web data rollback
         shell: bash
         env:
           TARGET_ARCH: ${{ matrix.arch }}
@@ -112,7 +112,7 @@ jobs:
           done
           docker exec "$qa" sh -ec 'mkdir -p /qa/src; touch /qa/isolated-engine'
           docker cp apps/container-updater/. "$qa:/qa/src"
-          for image in registry:3 ghcr.io/hattimon/dcc-container-updater:{1.1.9,1.1.10}; do
+          for image in registry:3 caddy:2 ghcr.io/hattimon/dcc-container-updater:{1.1.9,1.1.10,1.1.11} ghcr.io/hattimon/dcc-web:{0.3.8,0.3.9}; do
             docker exec "$qa" docker pull "$image"
           done
           docker exec "$qa" sh /qa/src/tests/docker_self_update_bootstrap.sh

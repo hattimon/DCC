@@ -348,7 +348,7 @@ def create_app(
         except ValueError:
             docker_timeout = 180
         client = docker.from_env(timeout=docker_timeout)
-        return UpdateService(client, wait_seconds=int(os.environ.get("DCC_UPDATER_HEALTH_TIMEOUT", "60")), registry_auth_loader=registry_access.for_image)
+        return UpdateService(client, wait_seconds=int(os.environ.get("DCC_UPDATER_HEALTH_TIMEOUT", "60")), registry_auth_loader=registry_access.for_image, backup_directory=data_path / "web-backups")
 
     compose_manager = SafeComposeManager(data_path, get_service, report_store)
     app.extensions['dcc_updater_compose'] = compose_manager

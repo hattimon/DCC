@@ -2,7 +2,9 @@
 
 A separate DCC catalog app that scans a Docker host and updates only the containers selected in its web panel. It does not require a new DCC desktop release after the catalog entry and image have been published.
 
-Version 1.1.11 keeps the Python runtime outside the commonly mounted host project roots (including /opt). It uses Wolfi, Python 3.12 and Compose 5.8.1. The separate zrok sidecar security audit remains unresolved.
+Version 1.1.12 verifies a SQLite backup and checks available space before updating DCC Web. For an official Web container with its own local /data volume, a failed replacement can restore the verified database and files before the original image restarts. See the [changelog](CHANGELOG.md) for the English and Polish release notes.
+
+The Python runtime lives outside commonly mounted host project roots (including /opt). The image uses Wolfi, Python 3.12 and Compose 5.8.1. The separate zrok sidecar security audit remains unresolved.
 
 ## Install
 

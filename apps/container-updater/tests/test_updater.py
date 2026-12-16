@@ -1129,9 +1129,17 @@ class ContainerConfigurationTests(unittest.TestCase):
 
 
 class DccWebHttpsUpdateTests(unittest.TestCase):
-    def _run_update(self, fail_replacement_start=False, active_tunnel=False, stopped_tunnel=False):
+    def _run_update(self, fail_replacement_start=False, active_tunnel=False, stopped_tunnel=False,
+                    failed_backup=None, lost_stop_reply=False):
         web, proxy, network_name = ContainerSafetyTests()._dcc_web_https_pair()
         events = []
+        mount = {"Type": "volume", "Name": "web-data", "Destination": "/data", "Source": "/volumes/web-data", "RW": True}
+        web.attrs["Mounts"] = [mount]
+        web.attrs["Image"] = "sha256:old"
+        web.attrs["State"] = {"Status": "running"}
+        web.reload = lambda: None
+        web.exec_run = lambda *a, **kw: SimpleNamespace(exit_code=0, output=b"10000000000")
+        health = {"Test": ["CMD", "python", "-V"]}
 
         class FakeApi:
             def create_container_config(self, **kwargs):
@@ -1150,8 +1158,8 @@ class DccWebHttpsUpdateTests(unittest.TestCase):
 
         replacement = SimpleNamespace(
             id="replacement-id", name="dcc-web",
-            attrs={"Config": {"Image": "ghcr.io/hattimon/dcc-web:0.1.6"},
-                   "Image": "sha256:new", "State": {"Status": "running"}},
+            attrs={"Config": {"Image": "ghcr.io/hattimon/dcc-web:0.1.6", "Healthcheck": health},
+                   "Image": "sha256:new", "State": {"Status": "running"}, "Mounts": [mount]},
             start=None,
             stop=lambda timeout: events.append(("stop-replacement", timeout)),
             remove=lambda v=False, force=False: events.append(("remove-replacement", v, force)),
@@ -1170,7 +1178,7 @@ class DccWebHttpsUpdateTests(unittest.TestCase):
                 events.append(("pull", image))
 
             def get(self, _image):
-                return SimpleNamespace(id="sha256:new", attrs={"Config": {"Labels": {DCC_REMOTE_UPDATE_LABEL: "1"}}})
+                return SimpleNamespace(id="sha256:new", attrs={"Config": {"Labels": {DCC_REMOTE_UPDATE_LABEL: "1"}, "Healthcheck": health}})
 
         def start_replacement():
             events.append(("start-replacement",))
@@ -1179,16 +1187,33 @@ class DccWebHttpsUpdateTests(unittest.TestCase):
 
         replacement.start = start_replacement
 
-        web.stop = lambda timeout: events.append(("stop-old", timeout))
+        def stop_old(timeout):
+            events.append(("stop-old", timeout))
+            web.attrs["State"]["Status"] = "exited"
+            if lost_stop_reply:
+                raise RuntimeError("Docker connection interrupted")
+
+        web.stop = stop_old
         web.rename = lambda name: (events.append(("rename-old", name)), setattr(web, "name", name))
-        web.start = lambda: events.append(("start-old",))
+        web.start = lambda: (events.append(("start-old",)), web.attrs["State"].update(Status="running"))
         web.remove = lambda v=False: events.append(("remove-old", v))
         client = SimpleNamespace(
             api=FakeApi(), containers=FakeContainers(), images=FakeImages(),
             networks=SimpleNamespace(get=lambda name: self.assertEqual(name, network_name) or FakeNetwork()),
+            volumes=SimpleNamespace(get=lambda name: SimpleNamespace(attrs={"Driver": "local", "Scope": "local", "Options": None})),
         )
         service = UpdateService(client, wait_seconds=1)
         with ExitStack() as stack:
+            tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            def backup(item, *, web_snapshot):
+                events.append(("backup", web_snapshot))
+                if web_snapshot == failed_backup:
+                    raise RuntimeError("synthetic backup error")
+                path = tmp / f"{web_snapshot}.tar"
+                path.write_bytes(b"synthetic backup")
+                return path
+            stack.enter_context(patch.object(service, "_backup_panel_data", side_effect=backup))
+            stack.enter_context(patch.object(service, "_restore_web_data", side_effect=lambda *a: events.append(("restore-data",))))
             stack.enter_context(patch.object(service, "_wait_until_healthy", side_effect=lambda item: events.append(("healthy", item.id))))
             if active_tunnel or stopped_tunnel:
                 reason = DCC_REMOTE_STOP_REQUIRED if active_tunnel else None
@@ -1201,7 +1226,11 @@ class DccWebHttpsUpdateTests(unittest.TestCase):
                     lambda item, operation, *args: events.append((operation, item.id, args))
                     or not (stopped_tunnel and operation == "status")
                 )))
-            if fail_replacement_start:
+            if failed_backup == "online":
+                with self.assertRaisesRegex(RuntimeError, "synthetic backup error"):
+                    service.update_one(web, "ghcr.io/hattimon/dcc-web:0.1.6")
+                return events, web
+            if fail_replacement_start or failed_backup == "offline" or lost_stop_reply:
                 with self.assertRaisesRegex(RuntimeError, "przywrócono poprzedni kontener"):
                     service.update_one(web, "ghcr.io/hattimon/dcc-web:0.1.6")
                 return events, web
@@ -1223,6 +1252,29 @@ class DccWebHttpsUpdateTests(unittest.TestCase):
         self.assertIn(("connect", "dcc-backup-0123456789", ["dcc-web", "dcc-web-upstream"]), events)
         self.assertIn(("rename-old", "dcc-web"), events)
         self.assertIn(("start-old",), events)
+        self.assertLess(events.index(("backup", "online")), events.index(("stop-old", 15)))
+        self.assertLess(events.index(("stop-old", 15)), events.index(("backup", "offline")))
+        self.assertLess(events.index(("backup", "offline")), events.index(("start-replacement",)))
+        self.assertLess(events.index(("restore-data",)), events.index(("start-old",)))
+
+    def test_failed_live_backup_leaves_the_running_web_container_intact(self):
+        events, web = self._run_update(failed_backup="online")
+        self.assertEqual(web.attrs["State"]["Status"], "running")
+        self.assertEqual(events, [("pull", "ghcr.io/hattimon/dcc-web:0.1.6"), ("backup", "online")])
+
+    def test_failed_quiesced_backup_restarts_web_before_any_replacement(self):
+        events, web = self._run_update(failed_backup="offline")
+        self.assertEqual(web.attrs["State"]["Status"], "running")
+        self.assertNotIn(("create", "dcc-web"), events)
+        self.assertNotIn(("restore-data",), events)
+        self.assertLess(events.index(("backup", "offline")), events.index(("start-old",)))
+
+    def test_stop_reply_failure_does_not_leave_the_old_web_container_stopped(self):
+        events, web = self._run_update(lost_stop_reply=True)
+        self.assertEqual(web.attrs["State"]["Status"], "running")
+        self.assertNotIn(("backup", "offline"), events)
+        self.assertNotIn(("create", "dcc-web"), events)
+        self.assertLess(events.index(("stop-old", 15)), events.index(("start-old",)))
 
     def test_approved_tunnel_resumes_after_replacement_or_rollback_is_healthy(self):
         for rollback in (False, True):

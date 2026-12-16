@@ -1,3 +1,11 @@
+# DCC Container Updater 1.1.12
+
+DCC Web updates now require a verified backup before replacing the container. Updater checks free space, takes a consistent SQLite snapshot including committed WAL data, and verifies a final copy of /data after Web stops. If the replacement fails to start or pass health checks, Updater restores the verified backup to the original exclusive local volume before restarting the old image. Backups preserve the database, settings, SSH profiles and encryption key files.
+
+Aktualizacja DCC Web wymaga zweryfikowanej kopii przed podmianą kontenera. Updater sprawdza wolne miejsce, kopiuje SQLite ze zmianami zatwierdzonymi w WAL i weryfikuje końcową kopię /data po zatrzymaniu Web. Jeśli nowy kontener nie wystartuje lub nie przejdzie kontroli zdrowia, Updater przygotuje poprzednie dane na wyłącznym wolumenie lokalnym, a następnie uruchomi poprzedni obraz. Kopia zachowuje bazę, ustawienia, profile SSH i pliki kluczy szyfrujących.
+
+This automatic data restore is scoped to official DCC Web images using the panel's own local Docker volume at /data. / Automatyczne odtwarzanie danych dotyczy oficjalnych obrazów DCC Web z własnym lokalnym wolumenem Dockera pod /data.
+
 # DCC Container Updater 1.1.11
 
 Fix startup when an installation mounts /opt read-only. Check the image for the running platform on Docker's classic and containerd stores. Preserve panel data across replacement and persist failed update digests so refreshes and schedules do not retry them automatically.
