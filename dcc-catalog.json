@@ -2184,8 +2184,8 @@
         "Open http://<host-address>:8888 and configure the router SSH connection.",
         "Back up the router and review the documented firmware compatibility before applying managed routing changes."
       ],
-      "latest_release": "v1.0.0",
-      "latest_release_url": "https://github.com/hattimon/SmartWAN-Manager/releases/tag/v1.0.0"
+      "latest_release": "v1.1.0",
+      "latest_release_url": "https://github.com/hattimon/SmartWAN-Manager/releases/tag/v1.1.0"
     },
     {
       "name": "Cinema Hub",
