@@ -524,7 +524,7 @@ def create_app(
                         schedule_store.phase("awaiting_restart", manager.instance, expected_image=image, deadline=time.time() + 600)
                     result = service.start_self_update(
                         progress, prepare_restart=prepare, expected_digest=checked.get("target_digest"),
-                        authorize=report_store.panel_check,
+                        authorize=report_store.panel_check, archive_helper=report_store.archive_panel_helper,
                     )
                     if result.get("started"):
                         return result
@@ -1077,7 +1077,7 @@ def create_app(
         def work(progress):
             result = get_service().start_self_update(
                 progress, prepare_restart=report_store.panel_started, expected_digest=digest,
-                authorize=report_store.panel_check, retry=retry,
+                authorize=report_store.panel_check, retry=retry, archive_helper=report_store.archive_panel_helper,
             )
             with startup_lock:
                 startup_state["awaiting_panel_decision"] = False

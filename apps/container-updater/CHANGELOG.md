@@ -4,6 +4,8 @@ DCC Web updates now require a verified backup before replacing the container. Up
 
 Aktualizacja DCC Web wymaga zweryfikowanej kopii przed podmianą kontenera. Updater sprawdza wolne miejsce, kopiuje SQLite ze zmianami zatwierdzonymi w WAL i weryfikuje końcową kopię /data po zatrzymaniu Web. Jeśli nowy kontener nie wystartuje lub nie przejdzie kontroli zdrowia, Updater przygotuje poprzednie dane na wyłącznym wolumenie lokalnym, a następnie uruchomi poprzedni obraz. Kopia zachowuje bazę, ustawienia, profile SSH i pliki kluczy szyfrujących.
 
+Self-update retries archive the previous helper's exit code and safe diagnostics before removing an owned, confirmed finished helper. Active, unknown and unrelated containers are preserved. / Ponowienie SELF-UPDATE zapisuje kod zakończenia i bezpieczną diagnostykę poprzedniego pomocnika przed usunięciem własnego, potwierdzonego zakończonego pomocnika. Aktywne, nieznane i obce kontenery pozostają nienaruszone.
+
 This automatic data restore is scoped to official DCC Web images using the panel's own local Docker volume at /data. / Automatyczne odtwarzanie danych dotyczy oficjalnych obrazów DCC Web z własnym lokalnym wolumenem Dockera pod /data.
 
 # DCC Container Updater 1.1.11

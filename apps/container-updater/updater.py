@@ -517,6 +517,41 @@ class UpdateService:
             return True
         return time.time() - created < SELF_UPDATE_HANDOFF_SECONDS
 
+    @staticmethod
+    def _finished_update_helper(helper: Any) -> bool:
+        state = helper.attrs.get("State") or {}
+        return (
+            state.get("Status") in {"exited", "dead"}
+            and type(state.get("ExitCode")) is int
+            and all(state.get(flag) is False for flag in ("Running", "Paused", "Restarting"))
+        )
+
+    @staticmethod
+    def _helper_diagnostic(helper: Any) -> dict[str, Any]:
+        attrs = helper.attrs
+        state = attrs.get("State") or {}
+        labels = (attrs.get("Config") or {}).get("Labels") or {}
+        exit_code = state.get("ExitCode")
+        reason = "Kontener pomocniczy zakończył aktualizację."
+        if exit_code != 0:
+            reason = "Kontener pomocniczy zakończył aktualizację błędem; sprawdź jego logi w DCC."
+            try:
+                output = helper.logs(tail=12).decode("utf-8", errors="replace")
+                if "executable file not found" in output and "gunicorn" in output:
+                    reason = "Nie uruchomiono gunicorn: brak pliku wykonywalnego. Sprawdź montowania katalogów."
+                elif "przywrócono poprzedni kontener" in output:
+                    reason = "Nowy panel nie przeszedł aktualizacji; przywrócono poprzedni kontener. Sprawdź logi pomocnika."
+            except Exception:
+                pass
+        return {
+            "helper_id": str(helper.id),
+            "finished_at": state.get("FinishedAt"),
+            "exit_code": exit_code,
+            "image": sha256(attrs.get("Image")),
+            "digest": sha256(labels.get(SELF_UPDATE_HELPER_LABEL + ".digest")),
+            "message": reason,
+        }
+
     def panel_update_status(
         self, all_containers: list[Any] | None = None, container: Any = None,
     ) -> dict[str, Any]:
@@ -537,25 +572,10 @@ class UpdateService:
                 continue
             if str(getattr(helper, "name", "")).lstrip("/") != SELF_UPDATE_HELPER_NAME:
                 continue
-            attrs = helper.attrs
-            state = attrs.get("State") or {}
-            labels = (attrs.get("Config") or {}).get("Labels") or {}
+            state = helper.attrs.get("State") or {}
             status["helper_active"] = self._active_update_helper(helper)
             if state.get("Status") in {"exited", "dead"} and state.get("ExitCode") not in {0, None}:
-                reason = "Kontener pomocniczy zakończył aktualizację błędem; sprawdź jego logi w DCC."
-                try:
-                    output = helper.logs(tail=12).decode("utf-8", errors="replace")
-                    if "executable file not found" in output and "gunicorn" in output:
-                        reason = "Nie uruchomiono gunicorn: brak pliku wykonywalnego. Sprawdź montowania katalogów."
-                    elif "przywrócono poprzedni kontener" in output:
-                        reason = "Nowy panel nie przeszedł aktualizacji; przywrócono poprzedni kontener. Sprawdź logi pomocnika."
-                except Exception:
-                    pass
-                status["helper_failure"] = {
-                    "image": attrs.get("Image"),
-                    "digest": sha256(labels.get(SELF_UPDATE_HELPER_LABEL + ".digest")),
-                    "message": reason,
-                }
+                status["helper_failure"] = self._helper_diagnostic(helper)
             break
         return status
 
@@ -639,6 +659,7 @@ class UpdateService:
         expected_digest: str | None = None,
         authorize: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         *, retry: bool = False,
+        archive_helper: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         checked = self.check_self_update(progress)
         active = checked.pop("helper_active", False)
@@ -686,11 +707,28 @@ class UpdateService:
             for candidate in self.client.containers.list(all=True, ignore_removed=True):
                 if str(getattr(candidate, "name", "")).lstrip("/") != SELF_UPDATE_HELPER_NAME:
                     continue
-                if not self._is_self_update_helper(candidate):
-                    raise RuntimeError(f"Nazwa pomocniczego kontenera {SELF_UPDATE_HELPER_NAME} jest już zajęta.")
-                if self._active_update_helper(candidate):
-                    return {**checked, "started": False, "update_pending": True, "message": "Aktualizacja panelu już trwa."}
                 try:
+                    candidate.reload()
+                    if str(candidate.name).lstrip("/") != SELF_UPDATE_HELPER_NAME or not self._is_self_update_helper(candidate):
+                        raise RuntimeError("Nazwa kontenera pomocniczego jest zajęta przez inny kontener.")
+                    if self._active_update_helper(candidate):
+                        return {**checked, "started": False, "update_pending": True, "message": "Aktualizacja panelu już trwa."}
+                    if not self._finished_update_helper(candidate):
+                        raise RuntimeError("Nie potwierdzono zakończenia kontenera pomocniczego. Sprawdź jego stan w DCC.")
+                    if archive_helper is None:
+                        raise RuntimeError("Nie można zachować diagnostyki kontenera pomocniczego.")
+                    previous_state = dict(candidate.attrs["State"])
+                    archive_helper(self._helper_diagnostic(candidate))
+                    candidate.reload()
+                    if (
+                        str(candidate.name).lstrip("/") != SELF_UPDATE_HELPER_NAME
+                        or not self._is_self_update_helper(candidate)
+                        or not self._finished_update_helper(candidate)
+                        or candidate.attrs["State"] != previous_state
+                    ):
+                        raise RuntimeError("Stan kontenera pomocniczego zmienił się. Sprawdź aktualizację ponownie.")
+                    # Remove by immutable container ID without force or volumes.
+                    # Docker rejects the removal if the helper started in the meantime.
                     candidate.remove(v=False)
                 except Exception as exc:
                     if not self._is_docker_not_found(exc):

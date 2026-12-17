@@ -328,7 +328,7 @@ def main():
         fixture_ref = f"ghcr.io/{FIXTURE}:stable"
         fixture = descriptor(FIXTURE, "stable", arch)
         client.images.pull(fixture_ref)
-        monitor = client.containers.run(fixture_ref, ["/bin/sh", "-ec", "sleep 300"], name="dcc-qa-other",
+        monitor = client.containers.run(fixture_ref, ["/bin/sh", "-ec", "sleep 900"], name="dcc-qa-other",
                                         detach=True, network_mode="none")
         retag(FIXTURE, "stable", fixture, "only-index-changed")
         result = job(session, "/api/scan", {"container_ids": [monitor.id]})
@@ -348,6 +348,43 @@ def main():
 
         retag(REPOSITORY, "latest", good, "same-installed-manifest")
         expect_current(session)
+
+        good_next = descriptor(REPOSITORY, "good-next", arch)
+        retag(REPOSITORY, "latest", good_next, "retry-after-failed-helper")
+        offered = job(session, "/api/self-update/check")
+        assert offered["update_available"] and offered["target_digest"] == good_next["digest"], offered
+        assert job(session, "/api/self-update", {"target_digest": offered["target_digest"]}, expect_restart=True)["started"]
+        next_panel = healthy_panel(client, restored.id)
+        assert_preserved(next_panel, session, data)
+        next_helper = client.containers.get(HELPER)
+        assert next_helper.id != helper.id
+        assert next_helper.wait(timeout=120)["StatusCode"] == 0
+        archived = [item for item in api(session, "/api/reports?issues_only=1")["entries"]
+                    if item["kind"] == "panel_helper" and item["helper_id"] == helper.id]
+        assert len(archived) == 1 and archived[0]["exit_code"] == 1 and archived[0]["digest"] == broken["digest"], archived
+        assert client.containers.get(monitor.id).attrs["State"]["Running"]
+        expect_current(session)
+        print("PASS standard retry after a failed helper, durable diagnostics and retained configuration", flush=True)
+
+        # Reproduce the legacy 1.1.10 helper without a digest label.
+        next_helper.remove(v=False)
+        legacy = client.containers.run(good_ref, ["/bin/sh", "-ec", "exit 1"],
+                                       name=HELPER, detach=True, network_mode="none", labels={LABEL: "true"})
+        assert legacy.wait(timeout=30)["StatusCode"] == 1
+        retag(REPOSITORY, "latest", good, "retry-after-legacy-helper")
+        offered = job(session, "/api/self-update/check")
+        assert offered["update_available"] and offered["target_digest"] == good["digest"], offered
+        assert job(session, "/api/self-update", {"target_digest": offered["target_digest"]}, expect_restart=True)["started"]
+        final_panel = healthy_panel(client, next_panel.id)
+        assert_preserved(final_panel, session, data)
+        final_helper = client.containers.get(HELPER)
+        assert final_helper.id != legacy.id and final_helper.wait(timeout=120)["StatusCode"] == 0
+        archived = [item for item in api(session, "/api/reports?issues_only=1")["entries"]
+                    if item["kind"] == "panel_helper" and item["helper_id"] == legacy.id]
+        assert len(archived) == 1 and archived[0]["exit_code"] == 1 and archived[0]["digest"] is None, archived
+        assert client.containers.get(monitor.id).attrs["State"]["Running"]
+        expect_current(session)
+        print("PASS standard retry after legacy exited helper without digest", flush=True)
     print(f"PASS native matrix {arch}", flush=True)
 
 

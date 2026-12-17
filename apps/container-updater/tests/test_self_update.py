@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from image_identity import Platform, PlatformImage
+from reports import ReportStore
 from updater import SELF_IMAGE, SELF_LABEL, SELF_UPDATE_HELPER_LABEL, UpdateService
 
 
@@ -182,6 +183,135 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertEqual(kwargs["security_opt"], ["no-new-privileges:true"])
         self.assertEqual(kwargs["labels"][SELF_UPDATE_HELPER_LABEL], "true")
         self.assertEqual(kwargs["volumes"]["/var/run/docker.sock"]["bind"], "/var/run/docker.sock")
+
+    def stale_helper(self, *, status="exited", exit_code=1, own=True, digest=None):
+        labels = {SELF_UPDATE_HELPER_LABEL: "true"} if own else {}
+        if digest:
+            labels[SELF_UPDATE_HELPER_LABEL + ".digest"] = digest
+        helper = SimpleNamespace(
+            id="e" * 64, name="dcc-updater-self-update-helper",
+            attrs={"Image": NEW_ID, "Created": "2020-01-01T00:00:00+00:00",
+                   "Config": {"Labels": labels},
+                   "State": {"Status": status, "ExitCode": exit_code,
+                             "Running": status == "running", "Paused": status == "paused",
+                             "Restarting": status == "restarting", "FinishedAt": "2020-01-01T00:01:00Z"}},
+            reload=Mock(), remove=Mock(), logs=Mock(return_value=b"gunicorn executable file not found; secret=TEST_SECRET"),
+        )
+        self.client.containers.other_containers = [helper]
+        return helper
+
+    def test_legacy_failed_helper_is_archived_durably_before_removal(self):
+        helper = self.stale_helper()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "reports.json"
+            store = ReportStore(path)
+            notify = Mock()
+            store.on_event = notify
+            def verify_archive(**kwargs):
+                entries = ReportStore(path).entries
+                self.assertEqual(len(entries), 1)
+                event = entries[0]
+                self.assertEqual(event["kind"], "panel_helper")
+                self.assertEqual(event["helper_id"], helper.id)
+                self.assertEqual(event["exit_code"], 1)
+                self.assertIsNone(event["digest"])
+                self.assertIn("gunicorn", event["message"])
+                self.assertNotIn("TEST_SECRET", path.read_text(encoding="utf-8"))
+                self.assertEqual(kwargs, {"v": False})
+            helper.remove.side_effect = verify_archive
+            result = self.service.start_self_update(archive_helper=store.archive_panel_helper)
+            self.assertTrue(result["started"], result)
+            helper.remove.assert_called_once_with(v=False)
+            ReportStore(path).archive_panel_helper(self.service._helper_diagnostic(helper))
+            self.assertEqual(len(ReportStore(path).entries), 1)
+            notify.assert_not_called()
+            self.container.stop.assert_not_called()
+
+    def test_successful_helper_is_archived_without_reading_logs(self):
+        helper = self.stale_helper(exit_code=0)
+        archive = Mock()
+        result = self.service.start_self_update(archive_helper=archive)
+        self.assertTrue(result["started"], result)
+        self.assertEqual(archive.call_args.args[0]["exit_code"], 0)
+        helper.logs.assert_not_called()
+        helper.remove.assert_called_once_with(v=False)
+
+    def test_nonterminal_or_foreign_helper_is_never_removed(self):
+        for status, own in [(s, True) for s in ("running", "paused", "restarting", "created", "removing", "unknown")] + [("exited", False)]:
+            with self.subTest(status=status, own=own):
+                helper = self.stale_helper(status=status, own=own)
+                archive = Mock()
+                result = self.service.start_self_update(archive_helper=archive)
+                self.assertFalse(result["started"], result)
+                archive.assert_not_called()
+                helper.remove.assert_not_called()
+                self.assertIsNone(self.client.containers.run_args)
+
+    def test_incomplete_or_contradictory_terminal_state_is_preserved(self):
+        for key, value in [("Running", True), ("Paused", True), ("Restarting", True), ("ExitCode", None), ("ExitCode", True), ("Running", None)]:
+            with self.subTest(key=key, value=value):
+                helper = self.stale_helper()
+                helper.attrs["State"][key] = value
+                archive = Mock()
+                self.assertFalse(self.service.start_self_update(archive_helper=archive)["started"])
+                archive.assert_not_called()
+                helper.remove.assert_not_called()
+
+    def test_helper_is_preserved_if_archive_unavailable_or_fails(self):
+        for archive in (None, Mock(side_effect=RuntimeError("disk full"))):
+            with self.subTest(archive=archive):
+                helper = self.stale_helper()
+                result = self.service.start_self_update(archive_helper=archive)
+                self.assertFalse(result["started"], result)
+                helper.remove.assert_not_called()
+                self.assertIsNone(self.client.containers.run_args)
+
+    def test_helper_state_change_after_archive_blocks_removal(self):
+        helper = self.stale_helper()
+        def change_state():
+            if helper.reload.call_count == 2:
+                helper.attrs["State"]["Running"] = True
+        helper.reload.side_effect = change_state
+        archive = Mock()
+        self.assertFalse(self.service.start_self_update(archive_helper=archive)["started"])
+        archive.assert_called_once()
+        helper.remove.assert_not_called()
+
+    def test_report_write_error_preserves_finished_helper(self):
+        helper = self.stale_helper()
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ReportStore(Path(tmp) / "reports.json")
+            with patch.object(store, "_write", side_effect=OSError("disk full")):
+                result = self.service.start_self_update(archive_helper=store.archive_panel_helper)
+            self.assertFalse(result["started"], result)
+            self.assertEqual(store.entries, [])
+            self.assertTrue(store.storage_error)
+            helper.remove.assert_not_called()
+            self.assertIsNone(self.client.containers.run_args)
+
+    def test_name_conflict_does_not_remove_another_attempt(self):
+        from docker.errors import APIError
+        helper = self.stale_helper()
+        competitor = Mock()
+        def reserve(*args, **kwargs):
+            self.client.containers.other_containers = [competitor]
+            raise APIError("Conflict: container name is already in use")
+        self.client.containers.create = Mock(side_effect=reserve)
+        result = self.service.start_self_update(archive_helper=Mock())
+        self.assertFalse(result["started"], result)
+        helper.remove.assert_called_once_with(v=False)
+        competitor.remove.assert_not_called()
+        self.container.stop.assert_not_called()
+
+    def test_same_failed_digest_requires_explicit_retry(self):
+        helper = self.stale_helper(digest=NEW_DIGEST)
+        archive = Mock()
+        result = self.service.start_self_update(archive_helper=archive)
+        self.assertTrue(result["retry_required"], result)
+        helper.remove.assert_not_called()
+        result = self.service.start_self_update(expected_digest=NEW_DIGEST, retry=True, archive_helper=archive)
+        self.assertTrue(result["started"], result)
+        helper.remove.assert_called_once_with(v=False)
 
     def test_classic_daemon_fallback_pins_registry_digest_and_records_config_id(self):
         from requests.exceptions import SSLError

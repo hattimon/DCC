@@ -11,6 +11,10 @@ for input in registry:3 "$image:1.1.9" "$image:1.1.10" "$image:1.1.11" caddy:2 g
 done
 mkdir -p /qa/host-opt /qa/host-root
 docker build --pull -t dcc-updater-qa:good .
+docker build -t dcc-updater-qa:good-next - <<'DOCKERFILE'
+FROM dcc-updater-qa:good
+LABEL com.hattimon.dcc-qa-revision="helper-retry"
+DOCKERFILE
 docker build -t dcc-updater-qa:broken - <<'DOCKERFILE'
 FROM dcc-updater-qa:good
 CMD ["/bin/sh", "-ec", "sleep 4; exit 97"]
@@ -32,7 +36,7 @@ if ! docker container inspect dcc-qa-registry >/dev/null 2>&1; then
 fi
 test "$(getent hosts ghcr.io | awk 'NR==1 {print $1}')" = 127.0.0.1
 
-for stage in good broken; do
+for stage in good good-next broken; do
     docker tag "dcc-updater-qa:$stage" "$local_registry/hattimon/dcc-container-updater:$stage"
     docker push "$local_registry/hattimon/dcc-container-updater:$stage"
 done
