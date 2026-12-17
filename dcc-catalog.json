@@ -56,8 +56,8 @@
       "homepage_url": "https://ollama.com/",
       "icon_text": "🧠",
       "upstream_repo": "ollama/ollama",
-      "latest_release": "v0.40.22",
-      "latest_release_url": "https://github.com/ollama/ollama/releases/tag/v0.40.22",
+      "latest_release": "v0.40.23",
+      "latest_release_url": "https://github.com/ollama/ollama/releases/tag/v0.40.23",
       "icon_url": "catalog/media/icons/ollama.png"
     },
     {
@@ -416,8 +416,8 @@
       "homepage_url": "https://changedetection.io/",
       "icon_text": "📊",
       "upstream_repo": "dgtlmoon/changedetection.io",
-      "latest_release": "0.71.3",
-      "latest_release_url": "https://github.com/dgtlmoon/changedetection.io/releases/tag/0.71.3",
+      "latest_release": "0.71.4",
+      "latest_release_url": "https://github.com/dgtlmoon/changedetection.io/releases/tag/0.71.4",
       "icon_url": "catalog/media/icons/changedetection-io.png"
     },
     {
@@ -816,8 +816,8 @@
       "homepage_url": "https://openwebui.com/",
       "icon_text": "💬",
       "upstream_repo": "open-webui/open-webui",
-      "latest_release": "v0.14.0",
-      "latest_release_url": "https://github.com/open-webui/open-webui/releases/tag/v0.14.0",
+      "latest_release": "v0.14.1",
+      "latest_release_url": "https://github.com/open-webui/open-webui/releases/tag/v0.14.1",
       "icon_url": "catalog/media/icons/open-webui.png"
     },
     {
@@ -892,8 +892,8 @@
       "homepage_url": "https://www.portainer.io/",
       "icon_text": "🛠",
       "upstream_repo": "portainer/portainer",
-      "latest_release": "2.45.5",
-      "latest_release_url": "https://github.com/portainer/portainer/releases/tag/2.45.5",
+      "latest_release": "2.45.6",
+      "latest_release_url": "https://github.com/portainer/portainer/releases/tag/2.45.6",
       "icon_url": "catalog/media/icons/portainer-ce.png"
     },
     {
