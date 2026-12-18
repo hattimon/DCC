@@ -4,6 +4,10 @@ Docker Compose 5.8.1 is built from verified upstream source with Go 1.27.5 and g
 
 Docker Compose 5.8.1 jest kompilowany ze zweryfikowanego kodu źródłowego z Go 1.27.5 i golang.org/x/net 0.64.0. Obrazy natywne zawierają SBOM i metadane pochodzenia. Przypisanie tagów stabilnych następuje po zaliczeniu audytu Grype przez obrazy obu architektur.
 
+The runtime uses the official Python 3.12.16 image on Alpine Linux 3.24 with musl. DCC Web settings and read-only SSH mounts can be reapplied using the installed image's verified ID.
+
+Środowisko uruchomieniowe korzysta z oficjalnego obrazu Python 3.12.16 na Alpine Linux 3.24 z musl. Odtworzenie ustawień DCC Web i montowania SSH tylko do odczytu używa zweryfikowanego identyfikatora zainstalowanego obrazu.
+
 DCC Web updates now require a verified backup before replacing the container. Updater checks free space, takes a consistent SQLite snapshot including committed WAL data, and verifies a final copy of /data after Web stops. If the replacement fails to start or pass health checks, Updater restores the verified backup to the original exclusive local volume before restarting the old image. Backups preserve the database, settings, SSH profiles and encryption key files.
 
 Aktualizacja DCC Web wymaga zweryfikowanej kopii przed podmianą kontenera. Updater sprawdza wolne miejsce, kopiuje SQLite ze zmianami zatwierdzonymi w WAL i weryfikuje końcową kopię /data po zatrzymaniu Web. Jeśli nowy kontener nie wystartuje lub nie przejdzie kontroli zdrowia, Updater przygotuje poprzednie dane na wyłącznym wolumenie lokalnym, a następnie uruchomi poprzedni obraz. Kopia zachowuje bazę, ustawienia, profile SSH i pliki kluczy szyfrujących.

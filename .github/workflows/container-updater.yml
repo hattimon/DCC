@@ -124,7 +124,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq skopeo
           bash tools/ci/install-scanner.sh grype
-      - name: Verify, scan and load the native candidate
+      - name: Verify and load the native candidate
+        id: prepare
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -150,15 +151,6 @@ jobs:
           printf '%s\n' "$child" > "$evidence/verified-digest.txt"
           printf '%s\n' "$config" > "$evidence/config-digest.txt"
 
-          grype db update
-          grype db status -o json > "$evidence/grype-db.json"
-          export GRYPE_DB_AUTO_UPDATE=false
-          bash tools/ci/audit-image.sh "oci-archive:$archive" "linux/$TARGET_ARCH" "$evidence/grype.json"
-          jq -e --arg child "$child" '
-            .source.target.manifestDigest == $child and
-            ([.matches[] | select(.vulnerability.severity == "High" or .vulnerability.severity == "Critical")] | length == 0)
-          ' "$evidence/grype.json"
-
           skopeo --override-arch "$TARGET_ARCH" copy "oci-archive:$archive" \
             "docker-archive:$RUNNER_TEMP/updater.docker.tar:dcc-updater-qa:good"
           docker image load --input "$RUNNER_TEMP/updater.docker.tar"
@@ -172,11 +164,28 @@ jobs:
             cat /usr/local/share/doc/docker-compose/build-info.txt
             docker-compose version
             python -m pip check
-            python -c "import file_storage"
+            python -c "import file_storage, sqlite3; print(sqlite3.sqlite_version)"
             ! command -v curl
           ' | tee "$evidence/compose-build.txt"
           DCC_PREBUILT_CANDIDATE=1 bash tools/ci/smoke-image-candidates.sh "linux/$TARGET_ARCH" "$evidence" updater
+      - name: Audit the exact native manifest
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/native-evidence"
+          archive="$RUNNER_TEMP/updater.oci.tar"
+          child="$(cat "$evidence/verified-digest.txt")"
+          grype db update
+          grype db status -o json > "$evidence/grype-db.json"
+          export GRYPE_DB_AUTO_UPDATE=false
+          bash tools/ci/audit-image.sh "oci-archive:$archive" "linux/$TARGET_ARCH" "$evidence/grype.json"
+          jq -e --arg child "$child" '
+            .source.target.manifestDigest == $child and
+            ([.matches[] | select(.vulnerability.severity == "High" or .vulnerability.severity == "Critical")] | length == 0)
+          ' "$evidence/grype.json"
       - name: Exercise upgrades and data rollback on classic Docker and containerd
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: bash apps/container-updater/tests/docker_native_ci.sh
       - name: Preserve native verification evidence
         if: always()
