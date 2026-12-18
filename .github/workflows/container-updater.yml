@@ -158,9 +158,14 @@ jobs:
           [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' dcc-updater-qa:good)" == "$VERSION" ]]
           [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' dcc-updater-qa:good)" == "$GITHUB_SHA" ]]
           docker tag dcc-updater-qa:good dcc-candidate-updater
+      - name: Verify the runtime and Compose behavior
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/native-evidence"
           docker run --rm --network none --entrypoint sh dcc-candidate-updater -ec '
-            cd /usr/local/bin
-            sha256sum -c /usr/local/share/doc/docker-compose/docker-compose.sha256
+            (cd /usr/local/bin && sha256sum -c /usr/local/share/doc/docker-compose/docker-compose.sha256)
             cat /usr/local/share/doc/docker-compose/build-info.txt
             docker-compose version
             python -m pip check
