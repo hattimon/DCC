@@ -221,6 +221,22 @@ print(json.dumps(service.inspect_container(client.containers.get(sys.argv[1]), [
     return json.loads(result.output)
 
 
+def offered_update_digest(session, manifest, manifest_store):
+    reference_digest = manifest["digest"]
+    expected = reference_digest
+    if not manifest_store:
+        response = registry(REPOSITORY, reference_digest, headers={"Accept": manifest["mediaType"]})
+        assert "sha256:" + hashlib.sha256(response.content).hexdigest() == reference_digest
+        expected = response.json()["config"]["digest"]
+        assert DIGEST.fullmatch(expected)
+
+    offered = job(session, "/api/self-update/check")
+    assert offered["checked"] and offered["update_available"] and offered["supported"], offered
+    assert offered["target_reference_digest"] == reference_digest, offered
+    assert offered["target_digest"] == expected, offered
+    return expected
+
+
 def expect_current(session):
     for _ in range(3):
         result = job(session, "/api/self-update/check")
@@ -293,6 +309,7 @@ def main():
     client = docker.from_env(timeout=180)
     mapping = {"aarch64": "arm64", "x86_64": "amd64"}
     info = client.info()
+    manifest_store = dict(info.get("DriverStatus") or []).get("driver-type") == "io.containerd.snapshotter.v1"
     arch = mapping.get(info["Architecture"], info["Architecture"])
     print(f"Native {arch}, Docker {info['ServerVersion']}, storage {info['Driver']}", flush=True)
 
@@ -360,9 +377,8 @@ def main():
         remove_container(client, HELPER)
 
         retag(REPOSITORY, "latest", broken, "rollback")
-        offered = job(session, "/api/self-update/check")
-        assert offered["target_digest"] == broken["digest"] and offered["update_available"], offered
-        assert job(session, "/api/self-update", {"target_digest": offered["target_digest"]}, expect_restart=True)["started"]
+        broken_digest = offered_update_digest(session, broken, manifest_store)
+        assert job(session, "/api/self-update", {"target_digest": broken_digest}, expect_restart=True)["started"]
         helper = eventually(lambda: client.containers.get(HELPER), "rollback helper")
         assert helper.wait(timeout=120)["StatusCode"] == 1
         restored = healthy_panel(client)
@@ -377,13 +393,13 @@ def main():
         retag(REPOSITORY, "latest", broken, "same-manifest-new-index")
         for _ in range(5):
             result = job(session, "/api/self-update/check")
-            assert result["retry_required"] and result["target_digest"] == broken["digest"], result
-        denied = job(session, "/api/self-update", {"target_digest": broken["digest"]})
+            assert result["retry_required"] and result["target_digest"] == broken_digest, result
+        denied = job(session, "/api/self-update", {"target_digest": broken_digest})
         assert not denied["started"] and denied["retry_required"]
         assert client.containers.get(HELPER).id == helper.id
         failures = [item for item in api(session, "/api/reports?issues_only=1")["entries"]
                     if item["kind"] == "panel_update" and item["status"] == "error"]
-        assert len(failures) == 1 and failures[0]["digest"] == broken["digest"], failures
+        assert len(failures) == 1 and failures[0]["digest"] == broken_digest, failures
         print("PASS rollback and persisted suppression after restart and five refresh checks", flush=True)
 
         fixture_ref = f"ghcr.io/{FIXTURE}:stable"
@@ -412,9 +428,8 @@ def main():
 
         good_next = descriptor(REPOSITORY, "good-next", arch)
         retag(REPOSITORY, "latest", good_next, "retry-after-failed-helper")
-        offered = job(session, "/api/self-update/check")
-        assert offered["update_available"] and offered["target_digest"] == good_next["digest"], offered
-        assert job(session, "/api/self-update", {"target_digest": offered["target_digest"]}, expect_restart=True)["started"]
+        target_digest = offered_update_digest(session, good_next, manifest_store)
+        assert job(session, "/api/self-update", {"target_digest": target_digest}, expect_restart=True)["started"]
         next_panel = healthy_panel(client, restored.id)
         assert_preserved(next_panel, session, data)
         next_helper = client.containers.get(HELPER)
@@ -422,7 +437,7 @@ def main():
         assert next_helper.wait(timeout=120)["StatusCode"] == 0
         archived = [item for item in api(session, "/api/reports?issues_only=1")["entries"]
                     if item["kind"] == "panel_helper" and item["helper_id"] == helper.id]
-        assert len(archived) == 1 and archived[0]["exit_code"] == 1 and archived[0]["digest"] == broken["digest"], archived
+        assert len(archived) == 1 and archived[0]["exit_code"] == 1 and archived[0]["digest"] == broken_digest, archived
         assert client.containers.get(monitor.id).attrs["State"]["Running"]
         expect_current(session)
         print("PASS standard retry after a failed helper, durable diagnostics and retained configuration", flush=True)
@@ -433,9 +448,8 @@ def main():
                                        name=HELPER, detach=True, network_mode="none", labels={LABEL: "true"})
         assert legacy.wait(timeout=30)["StatusCode"] == 1
         retag(REPOSITORY, "latest", good, "retry-after-legacy-helper")
-        offered = job(session, "/api/self-update/check")
-        assert offered["update_available"] and offered["target_digest"] == good["digest"], offered
-        assert job(session, "/api/self-update", {"target_digest": offered["target_digest"]}, expect_restart=True)["started"]
+        target_digest = offered_update_digest(session, good, manifest_store)
+        assert job(session, "/api/self-update", {"target_digest": target_digest}, expect_restart=True)["started"]
         final_panel = healthy_panel(client, next_panel.id)
         assert_preserved(final_panel, session, data)
         final_helper = client.containers.get(HELPER)

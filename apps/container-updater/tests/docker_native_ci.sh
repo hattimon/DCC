@@ -35,5 +35,9 @@ exercise_store() (
     docker exec -e DCC_PREBUILT_CANDIDATE=1 "$qa" sh /qa/src/tests/docker_self_update_bootstrap.sh
 )
 
-exercise_store classic false 2>&1 | tee "$evidence/docker-classic.log"
-exercise_store containerd true 2>&1 | tee "$evidence/docker-containerd.log"
+case "$1" in
+    classic) snapshotter=false ;;
+    containerd) snapshotter=true ;;
+    *) exit 2 ;;
+esac
+exercise_store "$1" "$snapshotter" 2>&1 | tee "$evidence/docker-$1.log"

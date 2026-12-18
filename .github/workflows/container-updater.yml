@@ -189,9 +189,12 @@ jobs:
             .source.target.manifestDigest == $child and
             ([.matches[] | select(.vulnerability.severity == "High" or .vulnerability.severity == "Critical")] | length == 0)
           ' "$evidence/grype.json"
-      - name: Exercise upgrades and data rollback on classic Docker and containerd
+      - name: Exercise upgrades and data rollback on classic Docker
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        run: bash apps/container-updater/tests/docker_native_ci.sh
+        run: bash apps/container-updater/tests/docker_native_ci.sh classic
+      - name: Exercise upgrades and data rollback on containerd
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: bash apps/container-updater/tests/docker_native_ci.sh containerd
       - name: Preserve native verification evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
