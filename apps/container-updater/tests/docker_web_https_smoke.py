@@ -156,6 +156,7 @@ def main():
     parser.add_argument('--local-target', action='store_true', help='Use an already-built release candidate')
     parser.add_argument('--local-images', action='store_true', help='Use only images already present; do not pull or retag')
     parser.add_argument('--verify-data-rollback', action='store_true', help='Exercise committed SQLite changes and files during a rejected replacement')
+    parser.add_argument('--failed-migration-image', help='Use a local Web fixture with a failing SQLite migration')
     parser.add_argument('--expect-remote-access', action='store_true')
     parser.add_argument('--with-remote-access', action='store_true', help='Attach a stopped managed zrok sidecar')
     parser.add_argument('--with-tunnel-resume', action='store_true', help='Exercise active tunnel handoff with a synthetic provider and local target image')
@@ -165,6 +166,8 @@ def main():
     parser.add_argument('--verify-release-candidate', action='store_true',
                         help='Test the local release in a catalog copy and exercise a running loopback-only project panel')
     args = parser.parse_args()
+    if args.failed_migration_image and not (args.local_images and args.verify_data_rollback):
+        parser.error('--failed-migration-image requires --local-images and --verify-data-rollback')
     if args.with_tunnel_resume and not args.local_target:
         parser.error('--with-tunnel-resume requires a local target')
     if args.with_legacy_stopped_tunnel and (not args.local_target or args.with_tunnel_resume):
@@ -367,7 +370,7 @@ with closing(remote.client_factory()) as client:
             candidate = service.inspect_container(web, apps, all_containers=inventory)
             assert candidate['update_available'] and candidate['supported'], candidate
             assert candidate['target_image'] == target, candidate
-        # Inject an unhealthy replacement once and verify the real Docker
+        # Exercise a failed replacement once and verify the real Docker
         # rollback restores the old container and the HTTPS DNS alias.
         def qa_exec(item, code):
             result = item.exec_run(['python', '-c', code], user='10001:10001')
@@ -402,13 +405,21 @@ with closing(remote.client_factory()) as client:
                     "Path('/data/qa-config').write_text('after'); Path('/data/qa-failed-migration').write_text('new')")
             raise RuntimeError('synthetic health failure')
 
-        with patch.object(service, '_wait_until_healthy', side_effect=reject_replacement):
+        def expect_rollback(failed_target, startup_error):
             try:
-                service.update_one(web, target, _image_already_pulled=True)
+                service.update_one(web, failed_target, _image_already_pulled=True)
             except RuntimeError as error:
-                assert 'przywrócono poprzedni kontener' in str(error)
+                assert 'przywrócono poprzedni kontener' in str(error), error
+                if startup_error:
+                    assert startup_error in str(error), error
             else:
                 raise AssertionError('Rollback was not exercised')
+
+        if args.failed_migration_image:
+            expect_rollback(args.failed_migration_image, 'no such table: dcc_qa_missing_migration_input')
+        else:
+            with patch.object(service, '_wait_until_healthy', side_effect=reject_replacement):
+                expect_rollback(target, None)
         web = client.containers.get(name)
         assert web.id == old_id
         if args.verify_data_rollback:
@@ -517,7 +528,8 @@ with closing(remote.client_factory()) as client:
             'synthetic_tunnel_resumed':synthetic_tunnel,
             'legacy_stopped_tunnel_recovered':args.with_legacy_stopped_tunnel,
             'official_catalog_verified':args.verify_catalog,
-            'sqlite_and_files_rollback':args.verify_data_rollback}))
+            'sqlite_and_files_rollback':args.verify_data_rollback,
+            'sqlite_migration_process_failed':bool(args.failed_migration_image)}))
     finally:
         if project:
             project.remove(force=True, v=False)

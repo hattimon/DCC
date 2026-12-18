@@ -227,6 +227,67 @@ def expect_current(session):
         assert result["checked"] and not result["update_available"], result
 
 
+def update_from_web(client, target, suffix):
+    """Use the authenticated DCC Web 0.3.9 job against the isolated Docker engine."""
+    retag(REPOSITORY, "latest", target, "external-web-update")
+    client.images.get(IMAGE + ":1.1.11").tag(IMAGE, "latest")
+    data = f"dcc-qa-external-{suffix}"
+    panel = start_panel(client, IMAGE + ":latest", data, readonly_opt=True)
+    expect_version(panel, "1.1.11")
+    origin = "http://127.0.0.1:8789"
+    web = client.containers.run(
+        "ghcr.io/hattimon/dcc-web:0.3.9", name=f"dcc-qa-external-web-{suffix}",
+        detach=True, network_mode="host", extra_hosts={"ghcr.io": "127.0.0.1"},
+        volumes={"/var/run/docker.sock": {"bind": "/var/run/docker.sock", "mode": "rw"},
+                 "/qa": {"bind": "/qa", "mode": "ro"}},
+        environment={"REQUESTS_CA_BUNDLE": "/qa/tls.crt"},
+    )
+    try:
+        version = eventually(lambda: requests.get(origin + "/api/health", **OPTIONS).json(), "DCC Web API")
+        assert version["version"] == "0.3.9", version
+        credentials = re.search(rb"DCC_WEB_INITIAL_CREDENTIALS username=(\S+) password=(\S+)", web.logs())
+        assert credentials, "Missing credentials for isolated Web fixture"
+        with seed(panel) as updater_session, requests.Session() as session:
+            login = session.get(origin + "/login", **OPTIONS)
+            csrf_value = re.search(r'name="csrf" value="([^"]+)"', login.text)
+            assert csrf_value, "Missing DCC Web login CSRF token"
+            home = session.post(origin + "/login", data={"username": credentials[1].decode(),
+                                "password": credentials[2].decode(), "csrf": csrf_value[1]}, **OPTIONS)
+            csrf_value = re.search(r'name="csrf-token" content="([^"]+)"', home.text)
+            assert csrf_value, "DCC Web fixture login failed"
+            headers = {"X-CSRF-Token": csrf_value[1]}
+
+            def post(path, payload):
+                response = session.post(origin + path, json=payload, headers=headers, **OPTIONS)
+                response.raise_for_status()
+                return response.json()
+
+            def run_job(action):
+                token = post("/api/confirmations", {"action": "update." + action,
+                             "target": panel.id, "profile": profile})["confirmation"]
+                queued = post(f"/api/updates/{panel.id}/{action}", {"profile": profile, "confirmation": token})
+
+                def completed():
+                    response = session.get(origin + "/api/jobs/" + queued["id"], **OPTIONS)
+                    response.raise_for_status()
+                    state = response.json()
+                    assert state["status"] != "error", state.get("error")
+                    return state if state["status"] == "success" else None
+
+                return eventually(completed, "DCC Web update." + action, timeout=160)["result"]
+
+            profile = post("/api/profiles", {"name": "Isolated Updater", "kind": "local",
+                           "permissions": ["read", "update"]})["id"]
+            assert run_job("check")[0]["update_available"]
+            run_job("apply")
+            replacement = healthy_panel(client, panel.id)
+            assert_preserved(replacement, updater_session, data)
+            expect_current(updater_session)
+    finally:
+        remove_container(client, web.name)
+    print("PASS authenticated DCC Web 0.3.9 -> Updater with retained settings", flush=True)
+
+
 def main():
     assert Path("/qa/isolated-engine").is_file(), "Run only in the dedicated test engine"
     client = docker.from_env(timeout=180)
@@ -385,6 +446,9 @@ def main():
         assert client.containers.get(monitor.id).attrs["State"]["Running"]
         expect_current(session)
         print("PASS standard retry after legacy exited helper without digest", flush=True)
+    remove_container(client, HELPER)
+    remove_container(client, PANEL)
+    update_from_web(client, good, suffix)
     print(f"PASS native matrix {arch}", flush=True)
 
 

@@ -20,6 +20,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: updater-image-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UPDATER_IMAGE: ghcr.io/hattimon/dcc-container-updater
+
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -39,23 +46,12 @@ jobs:
       - name: Run unit tests
         working-directory: apps/container-updater
         run: python -m unittest discover -s tests -v
-
-      - name: Verify the Updater runtime image
-        env:
-          DOCKER_BUILDKIT: '1'
-        run: |
-          docker build --pull --tag dcc-updater:ci apps/container-updater
-          docker run --rm --network none --entrypoint sh dcc-updater:ci -ec \
-            'docker-compose version && python -m pip check && python -c "import file_storage" && ! command -v curl'
-
       - name: Verify image-default update and persistent-volume retention with Docker
         working-directory: apps/container-updater
         run: python tests/docker_image_defaults_smoke.py
-
       - name: Verify managed HTTPS Web update and rollback with Docker
         working-directory: apps/container-updater
         run: python tests/docker_web_https_smoke.py
-
       - name: Verify Web update and rollback with managed Remote Access
         working-directory: apps/container-updater
         run: |
@@ -63,7 +59,6 @@ jobs:
             --old-image ghcr.io/hattimon/dcc-web:0.2.4 \
             --target-image ghcr.io/hattimon/dcc-web:0.2.5 \
             --expected-version 0.2.5 --with-remote-access
-
       - name: Publish only a new application version
         id: publish-check
         shell: bash
@@ -75,7 +70,7 @@ jobs:
           bash tools/ci/updater-publish-decision.sh "$EVENT_NAME" "$EVENT_BEFORE" "$PUBLISH_IMAGE" >> "$GITHUB_OUTPUT"
 
   native-self-update:
-    name: Native self-update (${{ matrix.arch }})
+    name: Native build and self-update (${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
@@ -85,43 +80,124 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 55
+    env:
+      TARGET_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Verify native Updater migrations and Web data rollback
+      - name: Check runner and read image version
+        id: version
         shell: bash
-        env:
-          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           case "$(uname -m):$TARGET_ARCH" in
             x86_64:amd64|aarch64:arm64) ;;
             *) exit 1 ;;
           esac
-          qa=dcc-updater-native-qa
-          docker run -d --privileged --name "$qa" \
-            docker:29.4.1-dind@sha256:c77e5d7912f9b137cc67051fdc2991d8f5ae22c55ddf532bb836dcb693a04940 \
-            dockerd --host=unix:///var/run/docker.sock
-          trap 'docker stop "$qa" >/dev/null' EXIT
-          for attempt in {1..15}; do
-            if docker exec "$qa" docker info >/dev/null 2>&1; then break; fi
-            if [[ "$attempt" == 15 ]]; then docker logs "$qa"; exit 1; fi
-            sleep 2
-          done
-          docker exec "$qa" sh -ec 'mkdir -p /qa/src; touch /qa/isolated-engine'
-          docker cp apps/container-updater/. "$qa:/qa/src"
-          for image in registry:3 caddy:2 ghcr.io/hattimon/dcc-container-updater:{1.1.9,1.1.10,1.1.11} ghcr.io/hattimon/dcc-web:{0.3.8,0.3.9}; do
-            docker exec "$qa" docker pull "$image"
-          done
-          docker exec "$qa" sh /qa/src/tests/docker_self_update_bootstrap.sh
+          version="$(tr -d '\r\n' < apps/container-updater/VERSION)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          version: v0.39.1
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      - name: Build native OCI candidate with SBOM and provenance
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: apps/container-updater
+          platforms: linux/${{ matrix.arch }}
+          pull: true
+          outputs: type=oci,dest=${{ runner.temp }}/updater.oci.tar
+          tags: dcc-container-updater:ci
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+          provenance: mode=max
+          sbom: generator=docker.io/docker/buildkit-syft-scanner:stable-1@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+          cache-from: type=gha,scope=container-updater-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=container-updater-${{ matrix.arch }}
+      - name: Install OCI copy tool and Grype
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq skopeo
+          bash tools/ci/install-scanner.sh grype
+      - name: Verify, scan and load the native candidate
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/native-evidence"
+          mkdir -p "$evidence"
+          archive="$RUNNER_TEMP/updater.oci.tar"
+          skopeo inspect --raw "oci-archive:$archive" > "$evidence/index.json"
+          child="$(jq -er --arg arch "$TARGET_ARCH" '
+            [.manifests[] | select(.platform.os == "linux")] |
+            if length == 1 and .[0].platform.architecture == $arch then .[0].digest else error("unexpected OCI platform") end
+          ' "$evidence/index.json")"
+          [[ "$child" =~ ^sha256:[0-9a-f]{64}$ ]]
+          jq -e --arg child "$child" '
+            any(.manifests[]; .annotations["vnd.docker.reference.type"] == "attestation-manifest"
+                and .annotations["vnd.docker.reference.digest"] == $child)
+          ' "$evidence/index.json"
+          tar -xOf "$archive" "blobs/sha256/${child#sha256:}" > "$evidence/manifest.json"
+          printf '%s  %s\n' "${child#sha256:}" "$evidence/manifest.json" | sha256sum -c
+          config="$(jq -er '.config.digest' "$evidence/manifest.json")"
+          [[ "$config" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf '%s\n' "$child" > "$evidence/verified-digest.txt"
+          printf '%s\n' "$config" > "$evidence/config-digest.txt"
+
+          grype db update
+          grype db status -o json > "$evidence/grype-db.json"
+          export GRYPE_DB_AUTO_UPDATE=false
+          bash tools/ci/audit-image.sh "oci-archive:$archive" "linux/$TARGET_ARCH" "$evidence/grype.json"
+          jq -e --arg child "$child" '
+            .source.target.manifestDigest == $child and
+            ([.matches[] | select(.vulnerability.severity == "High" or .vulnerability.severity == "Critical")] | length == 0)
+          ' "$evidence/grype.json"
+
+          skopeo --override-arch "$TARGET_ARCH" copy "oci-archive:$archive" \
+            "docker-archive:$RUNNER_TEMP/updater.docker.tar:dcc-updater-qa:good"
+          docker image load --input "$RUNNER_TEMP/updater.docker.tar"
+          [[ "$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' dcc-updater-qa:good)" == "$config linux/$TARGET_ARCH" ]]
+          [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' dcc-updater-qa:good)" == "$VERSION" ]]
+          [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' dcc-updater-qa:good)" == "$GITHUB_SHA" ]]
+          docker tag dcc-updater-qa:good dcc-candidate-updater
+          docker run --rm --network none --entrypoint sh dcc-candidate-updater -ec '
+            cd /usr/local/bin
+            sha256sum -c /usr/local/share/doc/docker-compose/docker-compose.sha256
+            cat /usr/local/share/doc/docker-compose/build-info.txt
+            docker-compose version
+            python -m pip check
+            python -c "import file_storage"
+            ! command -v curl
+          ' | tee "$evidence/compose-build.txt"
+          DCC_PREBUILT_CANDIDATE=1 bash tools/ci/smoke-image-candidates.sh "linux/$TARGET_ARCH" "$evidence" updater
+      - name: Exercise upgrades and data rollback on classic Docker and containerd
+        run: bash apps/container-updater/tests/docker_native_ci.sh
+      - name: Preserve native verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: updater-native-evidence-${{ matrix.arch }}
+          path: ${{ runner.temp }}/native-evidence
+      - name: Preserve the verified OCI archive for publishing
+        if: github.repository == 'hattimon/DCC' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: updater-oci-${{ matrix.arch }}
+          path: ${{ runner.temp }}/updater.oci.tar
+          compression-level: 0
+          if-no-files-found: error
 
   publish:
     needs: [test, native-self-update]
-    if: github.ref == 'refs/heads/main' && needs.test.outputs.publish == 'true'
+    if: github.repository == 'hattimon/DCC' && github.ref == 'refs/heads/main' && needs.test.outputs.publish == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 35
     permissions:
       contents: read
       packages: write
@@ -129,76 +205,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Read updater version
-        id: version
-        shell: bash
-        run: |
-          VERSION="$(tr -d '\r\n' < apps/container-updater/VERSION)"
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: updater-*
+          path: ${{ runner.temp }}/verified
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          version: v0.39.1
+          install: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Prepare image metadata
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
-        with:
-          images: ghcr.io/hattimon/dcc-container-updater
-          tags: |
-            type=raw,value=${{ steps.version.outputs.version }}
-            type=raw,value=latest
-            type=sha
-          labels: |
-            org.opencontainers.image.version=${{ steps.version.outputs.version }}
-      - name: Build multi-architecture candidate
-        id: candidate
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: apps/container-updater
-          file: apps/container-updater/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          pull: true
-          push: true
-          tags: ghcr.io/hattimon/dcc-container-updater:candidate-${{ github.run_id }}-${{ github.run_attempt }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=container-updater
-          cache-to: type=gha,mode=max,scope=container-updater
-      - name: Install release scanner
-        run: bash tools/ci/install-scanner.sh grype
-      - name: Audit and exercise the exact candidate by digest
-        env:
-          DIGEST: ${{ steps.candidate.outputs.digest }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: bash tools/ci/verify-published-candidate.sh updater "$DIGEST" "$VERSION" "$RUNNER_TEMP/release-evidence"
+      - name: Install OCI copy tool and Grype
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq skopeo
+          bash tools/ci/install-scanner.sh grype
+      - name: Publish, audit and promote the verified OCI manifests
+        run: bash apps/container-updater/compose/publish.sh
       - name: Preserve release verification evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dcc-updater-release-evidence
           path: ${{ runner.temp }}/release-evidence
-      - name: Promote the verified index without rebuilding
-        env:
-          DIGEST: ${{ steps.candidate.outputs.digest }}
-          STABLE_TAGS: ${{ steps.meta.outputs.tags }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          args=()
-          while IFS= read -r tag; do [[ -z "$tag" ]] || args+=(--tag "$tag"); done <<< "$STABLE_TAGS"
-          docker buildx imagetools create "${args[@]}" "ghcr.io/hattimon/dcc-container-updater@$DIGEST"
-          while IFS= read -r tag; do
-            [[ -z "$tag" ]] || [[ "$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$tag")" == "$DIGEST" ]]
-          done <<< "$STABLE_TAGS"
-      - name: Verify anonymous image access
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          docker logout ghcr.io
-          docker manifest inspect "ghcr.io/hattimon/dcc-container-updater:$VERSION" >/dev/null
