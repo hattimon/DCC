@@ -23,6 +23,9 @@ RUN --network=none /bin/sh /compose-build/build.sh compile
 FROM docker.io/library/python:3.12.16-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS python-runtime
 
 FROM python-runtime AS runtime-apks
+ADD --chmod=0644 --checksum=sha256:3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4 https://distfiles.alpinelinux.org/distfiles/v3.24/busybox-1.37.0.tar.bz2 /var/cache/distfiles/busybox-1.37.0.tar.bz2
+ADD --chmod=0644 --checksum=sha256:926ef8d3eab93fbf6e06011901273eec076b25594a4e1cdadd50c987f4f6d64e https://distfiles.alpinelinux.org/distfiles/v3.24/sqlite-autoconf-3540100.tar.gz /var/cache/distfiles/sqlite-autoconf-3540100.tar.gz
+ADD --chmod=0644 --checksum=sha256:387e7f6cad4797b17848c07d453dc6606917bb356a6cfe5a3abafd38c240c71b https://distfiles.alpinelinux.org/distfiles/v3.24/sqlite-src-3540100.zip /var/cache/distfiles/sqlite-src-3540100.zip
 COPY runtime/build-apks.sh runtime/aports-lock.sha256 /tmp/
 RUN --mount=type=tmpfs,target=/root/.abuild \
     apk upgrade --no-cache \
