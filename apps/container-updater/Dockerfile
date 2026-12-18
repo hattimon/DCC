@@ -27,6 +27,7 @@ COPY runtime/build-apks.sh runtime/aports-lock.sha256 /tmp/
 RUN --mount=type=tmpfs,target=/root/.abuild \
     apk upgrade --no-cache \
     && apk add --no-cache alpine-sdk=1.1-r1 abuild=3.17.0-r0 gcc=15.2.0-r5 make=4.4.1-r4 \
+    && apk update \
     && /bin/sh /tmp/build-apks.sh
 
 FROM python-runtime
