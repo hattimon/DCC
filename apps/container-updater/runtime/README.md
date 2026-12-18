@@ -6,7 +6,7 @@ the Grype findings CVE-2026-136270, CVE-2026-146837 and CVE-2026-146838.
 
 The native build compiles BusyBox 1.37.0-r35 and SQLite 3.54.1-r1 from the
 unmodified Alpine 3.24 package recipes. DCC pins aports revision
-`43a6d7f3d80d5c76cab02ff2a22acd9fb89592f0` and both source archive checksums.
+`43a6d7f3d80d5c76cab02ff2a22acd9fb89592f0` and both Git archive SHA-256 checksums. The archived files were compared with the official GitLab source at that revision.
 Alpine's package recipes verify their source downloads and carry the distro
 fixes, including CVE-2026-38753, CVE-2026-38754, CVE-2026-38755 and
 CVE-2026-119586. A temporary build key signs the packages and apk verifies them

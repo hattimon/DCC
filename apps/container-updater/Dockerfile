@@ -23,9 +23,7 @@ RUN --network=none /bin/sh /compose-build/build.sh compile
 FROM docker.io/library/python:3.12.16-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS python-runtime
 
 FROM python-runtime AS runtime-apks
-ADD --checksum=sha256:21b49979220f5261cbf2c7359c1230d85a3c9d41bf68fb1b1f21c89e7c152aef https://gitlab.alpinelinux.org/alpine/aports/-/archive/43a6d7f3d80d5c76cab02ff2a22acd9fb89592f0/aports-43a6d7f3d80d5c76cab02ff2a22acd9fb89592f0.tar.gz?path=main%2Fbusybox /tmp/busybox-aports.tar.gz
-ADD --checksum=sha256:5e930ab5d52d8c8f2be65debb5b453f2078ab1f02d0d5e34c8a3b5ec214c997c https://gitlab.alpinelinux.org/alpine/aports/-/archive/43a6d7f3d80d5c76cab02ff2a22acd9fb89592f0/aports-43a6d7f3d80d5c76cab02ff2a22acd9fb89592f0.tar.gz?path=main%2Fsqlite /tmp/sqlite-aports.tar.gz
-COPY runtime/build-apks.sh /tmp/build-apks.sh
+COPY runtime/build-apks.sh runtime/aports-lock.sha256 /tmp/
 RUN --mount=type=tmpfs,target=/root/.abuild \
     apk upgrade --no-cache \
     && apk add --no-cache alpine-sdk=1.1-r1 abuild=3.17.0-r0 gcc=15.2.0-r5 make=4.4.1-r4 \
