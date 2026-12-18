@@ -2895,15 +2895,25 @@ with tempfile.TemporaryDirectory(prefix='dcc-sqlite-') as directory:
         image = str(((container.attrs.get("Config") or {}).get("Image")) or "")
         all_containers = None
         attachments, remote = {}, None
-        protected_web = normalized_repository(image) == normalized_repository(DCC_WEB_IMAGE)
-        web_volume = None
+        is_web = normalized_repository(image) == normalized_repository(DCC_WEB_IMAGE)
+        current_image_id = sha256(container.attrs.get("Image"))
+        # Configuration recreation and the SSH-folder helper pin the existing image
+        # and already have it locally. Image updates still require the verified backup.
+        reconfigure_web = (
+            is_web and _image_already_pulled and current_image_id is not None
+            and _expected_image_id == current_image_id and target_image in (image, current_image_id)
+        )
+        protected_web = is_web and not reconfigure_web
         if protected_web:
             if normalized_repository(target_image) != normalized_repository(DCC_WEB_IMAGE):
                 raise RuntimeError(DCC_WEB_BACKUP_ERROR)
             if (update_instructions or {}).get("config") or (update_instructions or {}).get("host_config"):
                 raise RuntimeError(DCC_WEB_BACKUP_ERROR)
+        if is_web:
             all_containers = self.client.containers.list(all=True, ignore_removed=True)
             attachments, remote = self._dcc_web_attachments(container, all_containers)
+        web_volume = None
+        if protected_web:
             web_volume = self._web_data_volume(container, all_containers)
             if (container.attrs.get("State") or {}).get("Status") != "running":
                 raise RuntimeError(DCC_WEB_BACKUP_ERROR)
@@ -2931,6 +2941,8 @@ with tempfile.TemporaryDirectory(prefix='dcc-sqlite-') as directory:
                 "Nie udało się odczytać domyślnych ustawień startowych nowego obrazu; stary kontener działa. "
                 f"({_safe_exception_summary(exc)})"
             ) from exc
+        if reconfigure_web and target_image_object.id != current_image_id:
+            raise RuntimeError("Tag obrazu wskazuje inny obraz niż obraz kontenera. Przerwano zmianę konfiguracji.")
         raw_config = self._create_config(
             container,
             target_image,

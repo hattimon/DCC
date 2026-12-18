@@ -1297,6 +1297,100 @@ class DccWebHttpsUpdateTests(unittest.TestCase):
         self.assertLess(events.index(transfer), events.index(("remove-old", False)))
         self.assertIn("wznawia tunel zrok", message)
 
+class DccWebConfigurationTests(unittest.TestCase):
+    def setUp(self):
+        self.web, proxy, _ = ContainerSafetyTests()._dcc_web_https_pair()
+        self.reference = self.web.attrs["Config"]["Image"]
+        self.web.attrs["Image"] = OLD_DIGEST
+        self.web.attrs["Mounts"] = [
+            {"Type": "volume", "Name": "web-data", "Destination": "/data", "RW": True},
+        ]
+        self.web.stop = Mock()
+        self.web.start = Mock()
+        self.web.rename = Mock()
+        self.web.remove = Mock()
+        self.image = SimpleNamespace(id=OLD_DIGEST, attrs={"Config": {"Env": []}})
+        self.web.image = self.image
+        self.replacement = Mock(attrs={"Image": OLD_DIGEST})
+        self.network = Mock()
+        self.client = SimpleNamespace(
+            api=Mock(create_container_config=Mock(side_effect=lambda **kwargs: kwargs),
+                     create_container_from_config=Mock(return_value={"Id": "replacement-id"})),
+            containers=Mock(list=Mock(return_value=[self.web, proxy]),
+                            get=Mock(return_value=self.replacement)),
+            images=Mock(get=Mock(return_value=self.image)),
+            networks=Mock(get=Mock(return_value=self.network)),
+        )
+        self.service = UpdateService(self.client)
+        self.enterContext(patch.object(self.service, "_backup_panel_data", side_effect=AssertionError("unexpected image backup")))
+        self.enterContext(patch.object(self.service, "_wait_until_healthy"))
+
+    def test_existing_web_reference_can_recreate_settings(self):
+        self.service.update_one(
+            self.web, self.reference, {"config": {"environment": ["DCC_TEST=fixture"]}},
+            _image_already_pulled=True, _expected_image_id=OLD_DIGEST,
+        )
+
+        config = self.client.api.create_container_from_config.call_args.args[0]
+        self.assertEqual(config["image"], self.reference)
+        self.assertEqual(config["environment"], ["DCC_TEST=fixture"])
+        self.assertEqual(config["host_config"]["Mounts"][0]["Source"], "web-data")
+        self.network.connect.assert_called_once_with(self.replacement, aliases=["dcc-web", "dcc-web-upstream"])
+        self.replacement.start.assert_called_once()
+        self.client.images.pull.assert_not_called()
+
+    def test_existing_web_image_id_can_recreate_read_only_ssh_mount(self):
+        ssh = {"Type": "bind", "Source": "/qa/ssh", "Target": "/mnt/dcc-ssh", "ReadOnly": True}
+        host = self.service._create_config(self.web, OLD_DIGEST)["host_config"]
+        self.service.update_one(
+            self.web, OLD_DIGEST, {"host_config": {"Mounts": [*host["Mounts"], ssh], "Binds": []}},
+            _allow_self=True, _image_already_pulled=True, _expected_image_id=OLD_DIGEST,
+        )
+
+        config = self.client.api.create_container_from_config.call_args.args[0]
+        self.assertEqual(config["image"], OLD_DIGEST)
+        self.assertEqual(config["host_config"]["Mounts"][0]["Source"], "web-data")
+        self.assertEqual(config["host_config"]["Mounts"][1], ssh)
+        self.replacement.start.assert_called_once()
+        self.client.images.pull.assert_not_called()
+
+    def test_moved_web_tag_is_rejected_before_stopping_the_container(self):
+        self.image.id = NEW_DIGEST
+        with self.assertRaisesRegex(RuntimeError, "Tag obrazu wskazuje inny obraz"):
+            self.service.update_one(
+                self.web, self.reference, {"config": {"environment": ["DCC_TEST=fixture"]}},
+                _image_already_pulled=True, _expected_image_id=OLD_DIGEST,
+            )
+        self.web.stop.assert_not_called()
+        self.client.api.create_container_from_config.assert_not_called()
+
+    def test_web_recreation_rolls_back_if_the_tag_moves_after_validation(self):
+        self.replacement.attrs["Image"] = NEW_DIGEST
+        with self.assertRaisesRegex(RuntimeError, "Nowy kontener nie używa przypiętego obrazu"):
+            self.service.update_one(
+                self.web, self.reference, {"config": {"environment": ["DCC_TEST=fixture"]}},
+                _image_already_pulled=True, _expected_image_id=OLD_DIGEST,
+            )
+        self.replacement.start.assert_not_called()
+        self.replacement.remove.assert_called_once_with(v=False, force=True)
+        self.web.start.assert_called_once()
+
+    def test_web_image_update_rejects_configuration_overrides(self):
+        for target, preloaded, expected in (
+            (self.reference, False, OLD_DIGEST),
+            (self.reference, True, None),
+            ("ghcr.io/hattimon/dcc-web:0.1.6", True, NEW_DIGEST),
+        ):
+            with self.subTest(target=target, preloaded=preloaded, expected=expected):
+                with self.assertRaisesRegex(RuntimeError, "Bezpieczna aktualizacja DCC Web"):
+                    self.service.update_one(
+                        self.web, target, {"config": {"environment": ["DCC_TEST=fixture"]}},
+                        _image_already_pulled=preloaded, _expected_image_id=expected,
+                    )
+        self.web.stop.assert_not_called()
+        self.client.api.create_container_from_config.assert_not_called()
+
+
 class UpdateRollbackTests(unittest.TestCase):
     class DockerNotFound(Exception):
         status_code = 404
