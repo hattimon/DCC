@@ -4,7 +4,6 @@ set -euo pipefail
 
 [[ "${GITHUB_ACTIONS:-}" == true ]]
 evidence="$RUNNER_TEMP/native-evidence"
-config="$(cat "$evidence/config-digest.txt")"
 dind=docker:29.4.1-dind@sha256:c77e5d7912f9b137cc67051fdc2991d8f5ae22c55ddf532bb836dcb693a04940
 
 exercise_store() (
@@ -25,8 +24,19 @@ exercise_store() (
         [[ "$driver" != *io.containerd.snapshotter.v1* ]]
     fi
 
-    docker exec -i "$qa" docker image load < "$RUNNER_TEMP/updater.docker.tar"
-    [[ "$(docker exec "$qa" docker image inspect --format '{{.Id}}' dcc-updater-qa:good)" == "$config" ]]
+    if [[ "$snapshotter" == true ]]; then
+        # Containerd imports OCI indexes and identifies this image by its index digest.
+        docker exec -i "$qa" docker image load < "$RUNNER_TEMP/updater.oci.tar"
+        expected="sha256:$(sha256sum "$evidence/index.json" | awk '{print $1}')"
+        actual="$(docker exec "$qa" docker image inspect --format '{{with .Descriptor}}{{.Digest}}{{end}}' dcc-container-updater:ci)"
+        docker exec "$qa" docker tag dcc-container-updater:ci dcc-updater-qa:good
+    else
+        docker exec -i "$qa" docker image load < "$RUNNER_TEMP/updater.docker.tar"
+        expected="$(cat "$evidence/config-digest.txt")"
+        actual="$(docker exec "$qa" docker image inspect --format '{{.Id}}' dcc-updater-qa:good)"
+    fi
+    printf 'Loaded candidate identity: %s (expected %s)\n' "$actual" "$expected"
+    [[ "$actual" == "$expected" ]]
     docker exec "$qa" sh -ec 'mkdir -p /qa/src; touch /qa/isolated-engine'
     docker cp apps/container-updater/. "$qa:/qa/src"
     for image in registry:3 caddy:2 ghcr.io/hattimon/dcc-container-updater:{1.1.9,1.1.10,1.1.11} ghcr.io/hattimon/dcc-web:{0.3.8,0.3.9}; do
