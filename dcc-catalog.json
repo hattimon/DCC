@@ -56,8 +56,8 @@
       "homepage_url": "https://ollama.com/",
       "icon_text": "🧠",
       "upstream_repo": "ollama/ollama",
-      "latest_release": "v0.40.23",
-      "latest_release_url": "https://github.com/ollama/ollama/releases/tag/v0.40.23",
+      "latest_release": "v0.40.24",
+      "latest_release_url": "https://github.com/ollama/ollama/releases/tag/v0.40.24",
       "icon_url": "catalog/media/icons/ollama.png"
     },
     {
@@ -84,8 +84,8 @@
       "homepage_url": "https://nocodb.com/",
       "icon_text": "⚙",
       "upstream_repo": "nocodb/nocodb",
-      "latest_release": "2026.11.0",
-      "latest_release_url": "https://github.com/nocodb/nocodb/releases/tag/2026.11.0",
+      "latest_release": "2026.12.0",
+      "latest_release_url": "https://github.com/nocodb/nocodb/releases/tag/2026.12.0",
       "icon_url": "catalog/media/icons/nocodb.png"
     },
     {
@@ -112,8 +112,8 @@
       "homepage_url": "https://www.stirlingpdf.com/",
       "icon_text": "🧰",
       "upstream_repo": "Stirling-Tools/Stirling-PDF",
-      "latest_release": "v3.6.1",
-      "latest_release_url": "https://github.com/Stirling-Tools/Stirling-PDF/releases/tag/v3.6.1",
+      "latest_release": "v3.6.2",
+      "latest_release_url": "https://github.com/Stirling-Tools/Stirling-PDF/releases/tag/v3.6.2",
       "icon_url": "catalog/media/icons/stirling-pdf.png"
     },
     {
@@ -534,8 +534,8 @@
       "homepage_url": "https://nodejs.org/",
       "icon_text": "💻",
       "upstream_repo": "nodejs/node",
-      "latest_release": "v27.0.0-alpha.0.3.0",
-      "latest_release_url": "https://github.com/nodejs/node/releases/tag/v27.0.0-alpha.0.3.0",
+      "latest_release": "v27.0.0-alpha.0.4.0",
+      "latest_release_url": "https://github.com/nodejs/node/releases/tag/v27.0.0-alpha.0.4.0",
       "icon_url": "catalog/media/icons/nodejs.png"
     },
     {
@@ -816,8 +816,8 @@
       "homepage_url": "https://openwebui.com/",
       "icon_text": "💬",
       "upstream_repo": "open-webui/open-webui",
-      "latest_release": "v0.14.1",
-      "latest_release_url": "https://github.com/open-webui/open-webui/releases/tag/v0.14.1",
+      "latest_release": "v0.14.2",
+      "latest_release_url": "https://github.com/open-webui/open-webui/releases/tag/v0.14.2",
       "icon_url": "catalog/media/icons/open-webui.png"
     },
     {
@@ -1103,8 +1103,8 @@
       "homepage_url": "https://about.gitea.com/",
       "icon_text": "🛠",
       "upstream_repo": "go-gitea/gitea",
-      "latest_release": "v28.4.0",
-      "latest_release_url": "https://github.com/go-gitea/gitea/releases/tag/v28.4.0",
+      "latest_release": "v28.5.0",
+      "latest_release_url": "https://github.com/go-gitea/gitea/releases/tag/v28.5.0",
       "icon_url": "catalog/media/icons/gitea.png"
     },
     {
