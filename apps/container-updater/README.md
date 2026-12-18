@@ -2,7 +2,9 @@
 
 A separate DCC catalog app that scans a Docker host and updates only the containers selected in its web panel. It does not require a new DCC desktop release after the catalog entry and image have been published.
 
-Version 1.1.11 keeps the Python runtime outside the commonly mounted host project roots (including /opt). It uses Wolfi, Python 3.12 and Compose 5.8.1. The separate zrok sidecar security audit remains unresolved.
+Version 1.1.12 verifies a SQLite backup and checks available space before updating DCC Web. For an official Web container with its own local /data volume, a failed replacement can restore the verified database and files before the original image restarts. See the [changelog](CHANGELOG.md) for the English and Polish release notes.
+
+The Python runtime lives outside commonly mounted host project roots (including /opt). The image uses Python 3.12.16 on Alpine Linux 3.24 and a security rebuild of Docker Compose 5.8.1 with Go 1.27.5 and x/net 0.64.0. The separate zrok sidecar security audit remains unresolved. [Compose source and build details](compose/README.md)
 
 ## Install
 
@@ -374,7 +376,7 @@ Access to the Docker socket is effectively administrator access to the Docker ho
 
 ## Build and publish
 
-The GitHub Actions workflow `.github/workflows/container-updater.yml` tests the app and publishes a multi-architecture image to `ghcr.io/hattimon/dcc-container-updater:latest` when these files change on `main`. Set the GHCR package visibility to **Public** once so DCC users can pull the image.
+The GitHub Actions workflow `.github/workflows/container-updater.yml` builds and tests native AMD64 and ARM64 images, then promotes the audited digests to the version tag and `latest` for a new version on `main`. Set the GHCR package visibility to **Public** once so DCC users can pull the image.
 
 Run tests locally with:
 

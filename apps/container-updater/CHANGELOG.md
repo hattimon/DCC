@@ -1,3 +1,21 @@
+# DCC Container Updater 1.1.12
+
+Docker Compose 5.8.1 is built from verified upstream source with Go 1.27.5 and golang.org/x/net 0.64.0. Native images include SBOM and build provenance. Stable tags are assigned after both platform digests pass the Grype audit.
+
+Docker Compose 5.8.1 jest kompilowany ze zweryfikowanego kodu źródłowego z Go 1.27.5 i golang.org/x/net 0.64.0. Obrazy natywne zawierają SBOM i metadane pochodzenia. Przypisanie tagów stabilnych następuje po zaliczeniu audytu Grype przez obrazy obu architektur.
+
+The runtime uses the official Python 3.12.16 image on Alpine Linux 3.24 with musl. DCC Web settings and read-only SSH mounts can be reapplied using the installed image's verified ID.
+
+Środowisko uruchomieniowe korzysta z oficjalnego obrazu Python 3.12.16 na Alpine Linux 3.24 z musl. Odtworzenie ustawień DCC Web i montowania SSH tylko do odczytu używa zweryfikowanego identyfikatora zainstalowanego obrazu.
+
+DCC Web updates now require a verified backup before replacing the container. Updater checks free space, takes a consistent SQLite snapshot including committed WAL data, and verifies a final copy of /data after Web stops. If the replacement fails to start or pass health checks, Updater restores the verified backup to the original exclusive local volume before restarting the old image. Backups preserve the database, settings, SSH profiles and encryption key files.
+
+Aktualizacja DCC Web wymaga zweryfikowanej kopii przed podmianą kontenera. Updater sprawdza wolne miejsce, kopiuje SQLite ze zmianami zatwierdzonymi w WAL i weryfikuje końcową kopię /data po zatrzymaniu Web. Jeśli nowy kontener nie wystartuje lub nie przejdzie kontroli zdrowia, Updater przygotuje poprzednie dane na wyłącznym wolumenie lokalnym, a następnie uruchomi poprzedni obraz. Kopia zachowuje bazę, ustawienia, profile SSH i pliki kluczy szyfrujących.
+
+Self-update retries archive the previous helper's exit code and safe diagnostics before removing an owned, confirmed finished helper. Active, unknown and unrelated containers are preserved. / Ponowienie SELF-UPDATE zapisuje kod zakończenia i bezpieczną diagnostykę poprzedniego pomocnika przed usunięciem własnego, potwierdzonego zakończonego pomocnika. Aktywne, nieznane i obce kontenery pozostają nienaruszone.
+
+This automatic data restore is scoped to official DCC Web images using the panel's own local Docker volume at /data. / Automatyczne odtwarzanie danych dotyczy oficjalnych obrazów DCC Web z własnym lokalnym wolumenem Dockera pod /data.
+
 # DCC Container Updater 1.1.11
 
 Fix startup when an installation mounts /opt read-only. Check the image for the running platform on Docker's classic and containerd stores. Preserve panel data across replacement and persist failed update digests so refreshes and schedules do not retry them automatically.

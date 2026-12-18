@@ -81,7 +81,7 @@ class ReportStore:
                 latest_by_digest.add(digest)
         return [item for index, item in enumerate(entries) if index < 200 or item['id'] in retain]
 
-    def append(self, kind, status, *, message='', details=None, updated=0, scanned=0, required=False, **fields):
+    def append(self, kind, status, *, message='', details=None, updated=0, scanned=0, required=False, notify=True, **fields):
         event = {'id': secrets.token_urlsafe(12), 'version': 1, 'occurred_at': time.time(),
                  'kind': kind, 'status': status, 'message': str(message)[:3000],
                  'details': (details or [])[:40], 'issues': len(details or []), 'updated': updated, 'scanned': scanned,
@@ -99,7 +99,7 @@ class ReportStore:
                 if required:
                     self.entries = previous
                     raise RuntimeError('Nie można zapisać stanu aktualizacji panelu. Sprawdź wolumen danych.') from exc
-        if self.on_event:
+        if notify and self.on_event:
             self.on_event(copy.deepcopy(event))
         return event['id']
 
@@ -135,6 +135,34 @@ class ReportStore:
         with self.lock:
             return next((copy.deepcopy(item) for item in self.entries
                          if item.get('kind') == 'panel_update' and item.get('image') == image), None)
+
+    def archive_panel_helper(self, diagnostic):
+        """Persist the previous helper outcome before its container can be removed."""
+        with self.lock:
+            if self.storage_error:
+                raise RuntimeError('Nie można zapisać stanu aktualizacji panelu. Sprawdź wolumen danych.')
+            if any(
+                item.get('kind') == 'panel_helper'
+                and item.get('helper_id') == diagnostic['helper_id']
+                and item.get('helper_finished_at') == diagnostic['finished_at']
+                and item.get('exit_code') == diagnostic['exit_code']
+                for item in self.entries
+            ):
+                return
+            exit_code = diagnostic['exit_code']
+            details = [{'name': 'dcc-updater-self-update-helper',
+                        'result': f"Kod zakończenia: {exit_code}. ID: {diagnostic['helper_id']}"}]
+            message = diagnostic['message'].replace(
+                'Kontener pomocniczy zakończył aktualizację błędem; sprawdź jego logi w DCC.',
+                'Kontener pomocniczy zakończył aktualizację błędem. Zachowano kod zakończenia i identyfikator.',
+            ).replace(' Sprawdź logi pomocnika.', '')
+            self.append(
+                'panel_helper', 'error' if exit_code != 0 else 'info',
+                message=message, details=details,
+                helper_id=diagnostic['helper_id'], helper_finished_at=diagnostic['finished_at'],
+                exit_code=exit_code, image=diagnostic['image'], digest=diagnostic['digest'],
+                required=True, notify=False,
+            )
 
     def panel_started(self, image, digest=None):
         with self.lock:

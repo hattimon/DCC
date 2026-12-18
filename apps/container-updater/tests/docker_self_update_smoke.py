@@ -28,6 +28,7 @@ MANIFESTS = ", ".join((
 ADDRESS = "http://127.0.0.1:8788"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 OPTIONS = {"timeout": 12}
+TARGET_VERSION = (Path(__file__).resolve().parents[1] / "VERSION").read_text(encoding="utf-8").strip()
 
 
 def eventually(read, description, timeout=100):
@@ -175,8 +176,8 @@ def seed(panel):
     return session
 
 
-def assert_preserved(panel, session):
-    expect_version(panel, "1.1.11")
+def assert_preserved(panel, session, data):
+    expect_version(panel, TARGET_VERSION)
     sign_in(session)
     assert api(session, "/api/preferences")["theme"] == "blue"
     schedule = api(session, "/api/schedule")["config"]
@@ -184,7 +185,9 @@ def assert_preserved(panel, session):
     notification = api(session, "/api/notifications")
     assert notification["scan_errors"] and notification["language"] == "pl"
     assert panel.exec_run(["cat", "/data/qa-marker"]).output == b"retained"
-    assert any(mount["Destination"] == "/opt" and not mount["RW"] for mount in panel.attrs["Mounts"])
+    mounts = {mount["Destination"]: mount for mount in panel.attrs["Mounts"]}
+    assert mounts["/data"]["Name"] == data and mounts["/data"]["RW"]
+    assert not mounts["/opt"]["RW"]
 
 
 def manual_update(client, panel, pinned):
@@ -218,10 +221,87 @@ print(json.dumps(service.inspect_container(client.containers.get(sys.argv[1]), [
     return json.loads(result.output)
 
 
+def offered_update_digest(session, manifest, manifest_store):
+    reference_digest = manifest["digest"]
+    expected = reference_digest
+    if not manifest_store:
+        response = registry(REPOSITORY, reference_digest, headers={"Accept": manifest["mediaType"]})
+        assert "sha256:" + hashlib.sha256(response.content).hexdigest() == reference_digest
+        expected = response.json()["config"]["digest"]
+        assert DIGEST.fullmatch(expected)
+
+    offered = job(session, "/api/self-update/check")
+    assert offered["checked"] and offered["update_available"] and offered["supported"], offered
+    assert offered["target_reference_digest"] == reference_digest, offered
+    assert offered["target_digest"] == expected, offered
+    return expected
+
+
 def expect_current(session):
     for _ in range(3):
         result = job(session, "/api/self-update/check")
         assert result["checked"] and not result["update_available"], result
+
+
+def update_from_web(client, target, suffix):
+    """Use the authenticated DCC Web 0.3.9 job against the isolated Docker engine."""
+    retag(REPOSITORY, "latest", target, "external-web-update")
+    client.images.get(IMAGE + ":1.1.11").tag(IMAGE, "latest")
+    data = f"dcc-qa-external-{suffix}"
+    panel = start_panel(client, IMAGE + ":latest", data, readonly_opt=True)
+    expect_version(panel, "1.1.11")
+    origin = "http://127.0.0.1:8789"
+    web = client.containers.run(
+        "ghcr.io/hattimon/dcc-web:0.3.9", name=f"dcc-qa-external-web-{suffix}",
+        detach=True, network_mode="host", extra_hosts={"ghcr.io": "127.0.0.1"},
+        volumes={"/var/run/docker.sock": {"bind": "/var/run/docker.sock", "mode": "rw"},
+                 "/qa": {"bind": "/qa", "mode": "ro"}},
+        environment={"REQUESTS_CA_BUNDLE": "/qa/tls.crt"},
+    )
+    try:
+        version = eventually(lambda: requests.get(origin + "/api/health", **OPTIONS).json(), "DCC Web API")
+        assert version["version"] == "0.3.9", version
+        credentials = re.search(rb"DCC_WEB_INITIAL_CREDENTIALS username=(\S+) password=(\S+)", web.logs())
+        assert credentials, "Missing credentials for isolated Web fixture"
+        with seed(panel) as updater_session, requests.Session() as session:
+            login = session.get(origin + "/login", **OPTIONS)
+            csrf_value = re.search(r'name="csrf" value="([^"]+)"', login.text)
+            assert csrf_value, "Missing DCC Web login CSRF token"
+            home = session.post(origin + "/login", data={"username": credentials[1].decode(),
+                                "password": credentials[2].decode(), "csrf": csrf_value[1]}, **OPTIONS)
+            csrf_value = re.search(r'name="csrf-token" content="([^"]+)"', home.text)
+            assert csrf_value, "DCC Web fixture login failed"
+            headers = {"X-CSRF-Token": csrf_value[1]}
+
+            def post(path, payload):
+                response = session.post(origin + path, json=payload, headers=headers, **OPTIONS)
+                response.raise_for_status()
+                return response.json()
+
+            def run_job(action):
+                token = post("/api/confirmations", {"action": "update." + action,
+                             "target": panel.id, "profile": profile})["confirmation"]
+                queued = post(f"/api/updates/{panel.id}/{action}", {"profile": profile, "confirmation": token})
+
+                def completed():
+                    response = session.get(origin + "/api/jobs/" + queued["id"], **OPTIONS)
+                    response.raise_for_status()
+                    state = response.json()
+                    assert state["status"] != "error", state.get("error")
+                    return state if state["status"] == "success" else None
+
+                return eventually(completed, "DCC Web update." + action, timeout=160)["result"]
+
+            profile = post("/api/profiles", {"name": "Isolated Updater", "kind": "local",
+                           "permissions": ["read", "update"]})["id"]
+            assert run_job("check")[0]["update_available"]
+            run_job("apply")
+            replacement = healthy_panel(client, panel.id)
+            assert_preserved(replacement, updater_session, data)
+            expect_current(updater_session)
+    finally:
+        remove_container(client, web.name)
+    print("PASS authenticated DCC Web 0.3.9 -> Updater with retained settings", flush=True)
 
 
 def main():
@@ -229,6 +309,7 @@ def main():
     client = docker.from_env(timeout=180)
     mapping = {"aarch64": "arm64", "x86_64": "amd64"}
     info = client.info()
+    manifest_store = dict(info.get("DriverStatus") or []).get("driver-type") == "io.containerd.snapshotter.v1"
     arch = mapping.get(info["Architecture"], info["Architecture"])
     print(f"Native {arch}, Docker {info['ServerVersion']}, storage {info['Driver']}", flush=True)
 
@@ -236,22 +317,23 @@ def main():
     good = descriptor(REPOSITORY, "good", arch)
     broken = descriptor(REPOSITORY, "broken", arch)
     good_ref = f"{IMAGE}@{good['digest']}"
-    retag(REPOSITORY, "latest", good, "upgrade-119")
+    retag(REPOSITORY, "latest", good, "in-panel-upgrade")
     client.images.pull(good_ref)
 
-    data = f"dcc-qa-119-{suffix}"
-    first = start_panel(client, IMAGE + ":1.1.9", data, readonly_opt=True)
-    expect_version(first, "1.1.9")
-    with seed(first) as session:
-        assert job(session, "/api/self-update/check")["update_available"]
-        assert job(session, "/api/self-update", expect_restart=True)["started"]
-        replacement = healthy_panel(client, first.id)
-        assert_preserved(replacement, session)
-        eventually(lambda: client.containers.get(HELPER).attrs["State"]["Status"] == "exited", "legacy helper exit")
-        expect_current(session)
-    print("PASS 1.1.9 -> 1.1.11 in-panel with /opt:ro and persisted settings", flush=True)
-    remove_container(client, HELPER)
-    remove_container(client, PANEL)
+    for source_version in ("1.1.9", "1.1.11"):
+        data = f"dcc-qa-{source_version.replace('.', '')}-{suffix}"
+        first = start_panel(client, f"{IMAGE}:{source_version}", data, readonly_opt=True)
+        expect_version(first, source_version)
+        with seed(first) as session:
+            assert job(session, "/api/self-update/check")["update_available"]
+            assert job(session, "/api/self-update", expect_restart=True)["started"]
+            replacement = healthy_panel(client, first.id)
+            assert_preserved(replacement, session, data)
+            eventually(lambda: client.containers.get(HELPER).attrs["State"]["Status"] == "exited", "update helper exit")
+            expect_current(session)
+        print(f"PASS {source_version} -> {TARGET_VERSION} in-panel with /opt:ro and persisted settings", flush=True)
+        remove_container(client, HELPER)
+        remove_container(client, PANEL)
 
     data = f"dcc-qa-110-{suffix}"
     first = start_panel(client, IMAGE + ":1.1.10", data, readonly_opt=False)
@@ -260,15 +342,16 @@ def main():
         remove_container(client, PANEL)
         first = start_panel(client, IMAGE + ":1.1.10", data, readonly_opt=True, expect_broken=True)
         replacement = manual_update(client, first, good_ref)
-        assert_preserved(replacement, session)
+        assert_preserved(replacement, session, data)
         expect_current(session)
-    print("PASS 1.1.10 -> 1.1.11 recovery with /opt:ro and persisted settings", flush=True)
+    print(f"PASS 1.1.10 -> {TARGET_VERSION} recovery with /opt:ro and persisted settings", flush=True)
     remove_container(client, HELPER)
     remove_container(client, PANEL)
 
     original = client.images.get(IMAGE + ":1.1.9")
     pinned = next(ref for ref in original.attrs["RepoDigests"] if ref.startswith(IMAGE + "@"))
-    first = start_panel(client, pinned, f"dcc-qa-pinned-{suffix}", readonly_opt=True)
+    data = f"dcc-qa-pinned-{suffix}"
+    first = start_panel(client, pinned, data, readonly_opt=True)
     with seed(first) as session:
         # Keep the original content available for a repeated test after removing
         # its named references, as in the actual containerd rollback.
@@ -281,27 +364,26 @@ def main():
         replacement = manual_update(client, first, good_ref)
         client.images.get(original.id).tag(IMAGE, "1.1.9")
         keeper.remove(v=False)
-        assert_preserved(replacement, session)
+        assert_preserved(replacement, session, data)
         assert replacement.attrs["Config"]["Image"] == good_ref
         current = client.images.get(replacement.attrs["Image"])
         for tag in current.attrs.get("RepoTags") or []:
             client.images.remove(tag, force=True, noprune=True)
         for ref in client.images.get(replacement.attrs["Image"]).attrs.get("RepoDigests") or []:
             client.images.remove(ref, force=True, noprune=True)
-        assert not client.images.get(replacement.attrs["Image"]).attrs.get("RepoDigests"), "RepoDigests must actually be empty on 1.1.11"
+        assert not client.images.get(replacement.attrs["Image"]).attrs.get("RepoDigests"), "Candidate RepoDigests must actually be empty"
         expect_current(session)
         print("PASS digest-pinned 1.1.9 with empty RepoDigests and manual recovery", flush=True)
         remove_container(client, HELPER)
 
         retag(REPOSITORY, "latest", broken, "rollback")
-        offered = job(session, "/api/self-update/check")
-        assert offered["target_digest"] == broken["digest"] and offered["update_available"], offered
-        assert job(session, "/api/self-update", {"target_digest": offered["target_digest"]}, expect_restart=True)["started"]
+        broken_digest = offered_update_digest(session, broken, manifest_store)
+        assert job(session, "/api/self-update", {"target_digest": broken_digest}, expect_restart=True)["started"]
         helper = eventually(lambda: client.containers.get(HELPER), "rollback helper")
         assert helper.wait(timeout=120)["StatusCode"] == 1
         restored = healthy_panel(client)
         assert restored.id == replacement.id
-        assert_preserved(restored, session)
+        assert_preserved(restored, session, data)
 
         first_check = job(session, "/api/self-update/check")
         assert first_check["retry_required"], first_check
@@ -311,19 +393,19 @@ def main():
         retag(REPOSITORY, "latest", broken, "same-manifest-new-index")
         for _ in range(5):
             result = job(session, "/api/self-update/check")
-            assert result["retry_required"] and result["target_digest"] == broken["digest"], result
-        denied = job(session, "/api/self-update", {"target_digest": broken["digest"]})
+            assert result["retry_required"] and result["target_digest"] == broken_digest, result
+        denied = job(session, "/api/self-update", {"target_digest": broken_digest})
         assert not denied["started"] and denied["retry_required"]
         assert client.containers.get(HELPER).id == helper.id
         failures = [item for item in api(session, "/api/reports?issues_only=1")["entries"]
                     if item["kind"] == "panel_update" and item["status"] == "error"]
-        assert len(failures) == 1 and failures[0]["digest"] == broken["digest"], failures
+        assert len(failures) == 1 and failures[0]["digest"] == broken_digest, failures
         print("PASS rollback and persisted suppression after restart and five refresh checks", flush=True)
 
         fixture_ref = f"ghcr.io/{FIXTURE}:stable"
         fixture = descriptor(FIXTURE, "stable", arch)
         client.images.pull(fixture_ref)
-        monitor = client.containers.run(fixture_ref, ["/bin/sh", "-ec", "sleep 300"], name="dcc-qa-other",
+        monitor = client.containers.run(fixture_ref, ["/bin/sh", "-ec", "sleep 900"], name="dcc-qa-other",
                                         detach=True, network_mode="none")
         retag(FIXTURE, "stable", fixture, "only-index-changed")
         result = job(session, "/api/scan", {"container_ids": [monitor.id]})
@@ -343,6 +425,44 @@ def main():
 
         retag(REPOSITORY, "latest", good, "same-installed-manifest")
         expect_current(session)
+
+        good_next = descriptor(REPOSITORY, "good-next", arch)
+        retag(REPOSITORY, "latest", good_next, "retry-after-failed-helper")
+        target_digest = offered_update_digest(session, good_next, manifest_store)
+        assert job(session, "/api/self-update", {"target_digest": target_digest}, expect_restart=True)["started"]
+        next_panel = healthy_panel(client, restored.id)
+        assert_preserved(next_panel, session, data)
+        next_helper = client.containers.get(HELPER)
+        assert next_helper.id != helper.id
+        assert next_helper.wait(timeout=120)["StatusCode"] == 0
+        archived = [item for item in api(session, "/api/reports?issues_only=1")["entries"]
+                    if item["kind"] == "panel_helper" and item["helper_id"] == helper.id]
+        assert len(archived) == 1 and archived[0]["exit_code"] == 1 and archived[0]["digest"] == broken_digest, archived
+        assert client.containers.get(monitor.id).attrs["State"]["Running"]
+        expect_current(session)
+        print("PASS standard retry after a failed helper, durable diagnostics and retained configuration", flush=True)
+
+        # Reproduce the legacy 1.1.10 helper without a digest label.
+        next_helper.remove(v=False)
+        legacy = client.containers.run(good_ref, ["/bin/sh", "-ec", "exit 1"],
+                                       name=HELPER, detach=True, network_mode="none", labels={LABEL: "true"})
+        assert legacy.wait(timeout=30)["StatusCode"] == 1
+        retag(REPOSITORY, "latest", good, "retry-after-legacy-helper")
+        target_digest = offered_update_digest(session, good, manifest_store)
+        assert job(session, "/api/self-update", {"target_digest": target_digest}, expect_restart=True)["started"]
+        final_panel = healthy_panel(client, next_panel.id)
+        assert_preserved(final_panel, session, data)
+        final_helper = client.containers.get(HELPER)
+        assert final_helper.id != legacy.id and final_helper.wait(timeout=120)["StatusCode"] == 0
+        archived = [item for item in api(session, "/api/reports?issues_only=1")["entries"]
+                    if item["kind"] == "panel_helper" and item["helper_id"] == legacy.id]
+        assert len(archived) == 1 and archived[0]["exit_code"] == 1 and archived[0]["digest"] is None, archived
+        assert client.containers.get(monitor.id).attrs["State"]["Running"]
+        expect_current(session)
+        print("PASS standard retry after legacy exited helper without digest", flush=True)
+    remove_container(client, HELPER)
+    remove_container(client, PANEL)
+    update_from_web(client, good, suffix)
     print(f"PASS native matrix {arch}", flush=True)
 
 

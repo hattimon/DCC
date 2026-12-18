@@ -348,7 +348,7 @@ def create_app(
         except ValueError:
             docker_timeout = 180
         client = docker.from_env(timeout=docker_timeout)
-        return UpdateService(client, wait_seconds=int(os.environ.get("DCC_UPDATER_HEALTH_TIMEOUT", "60")), registry_auth_loader=registry_access.for_image)
+        return UpdateService(client, wait_seconds=int(os.environ.get("DCC_UPDATER_HEALTH_TIMEOUT", "60")), registry_auth_loader=registry_access.for_image, backup_directory=data_path / "web-backups")
 
     compose_manager = SafeComposeManager(data_path, get_service, report_store)
     app.extensions['dcc_updater_compose'] = compose_manager
@@ -524,7 +524,7 @@ def create_app(
                         schedule_store.phase("awaiting_restart", manager.instance, expected_image=image, deadline=time.time() + 600)
                     result = service.start_self_update(
                         progress, prepare_restart=prepare, expected_digest=checked.get("target_digest"),
-                        authorize=report_store.panel_check,
+                        authorize=report_store.panel_check, archive_helper=report_store.archive_panel_helper,
                     )
                     if result.get("started"):
                         return result
@@ -1077,7 +1077,7 @@ def create_app(
         def work(progress):
             result = get_service().start_self_update(
                 progress, prepare_restart=report_store.panel_started, expected_digest=digest,
-                authorize=report_store.panel_check, retry=retry,
+                authorize=report_store.panel_check, retry=retry, archive_helper=report_store.archive_panel_helper,
             )
             with startup_lock:
                 startup_state["awaiting_panel_decision"] = False
