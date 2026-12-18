@@ -21,7 +21,8 @@ done
 sha256sum -c /tmp/aports-lock.sha256
 
 # The temporary signing key lives on a builder-only tmpfs.
-abuild-keygen -a -n -i
+abuild-keygen -a -n
+cp /root/.abuild/*.rsa.pub /etc/apk/keys/
 for port in busybox sqlite; do
     tar -xf "/tmp/$port-aports.tar" -C /aports
     gzip -n -c "/tmp/$port-aports.tar" > "/out/sources/$port-aports.tar.gz"
