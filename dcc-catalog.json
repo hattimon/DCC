@@ -1462,8 +1462,8 @@
       "homepage_url": "https://filebrowserquantum.com/",
       "icon_text": "📁",
       "upstream_repo": "gtsteffaniak/filebrowser",
-      "latest_release": "v2.1.0-stable",
-      "latest_release_url": "https://github.com/gtsteffaniak/filebrowser/releases/tag/v2.1.0-stable",
+      "latest_release": "v2.1.1-stable",
+      "latest_release_url": "https://github.com/gtsteffaniak/filebrowser/releases/tag/v2.1.1-stable",
       "ram_min_mb": 512,
       "storage_type": "volume",
       "security_exposure": "lan_only"
@@ -1793,8 +1793,8 @@
       "homepage_url": "https://adguard.com/adguard-home/overview.html",
       "icon_text": "🌐",
       "upstream_repo": "AdguardTeam/AdGuardHome",
-      "latest_release": "v1.0.2",
-      "latest_release_url": "https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.2",
+      "latest_release": "v1.0.3",
+      "latest_release_url": "https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.3",
       "icon_url": "catalog/media/icons/adguard-home.png"
     },
     {
@@ -1834,8 +1834,8 @@
       "security_exposure": "lan_only",
       "compose_required": false,
       "balena_verified": false,
-      "latest_release": "v1.20.4",
-      "latest_release_url": "https://github.com/qdrant/qdrant/releases/tag/v1.20.4",
+      "latest_release": "v1.21.0",
+      "latest_release_url": "https://github.com/qdrant/qdrant/releases/tag/v1.21.0",
       "icon_url": "catalog/media/icons/qdrant.png"
     },
     {
