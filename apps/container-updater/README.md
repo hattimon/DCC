@@ -2,6 +2,8 @@
 
 A separate DCC catalog app that scans a Docker host and updates only the containers selected in its web panel. It does not require a new DCC desktop release after the catalog entry and image have been published.
 
+Version 1.2.0 adds **Docker Health**: detection, reviewed repair and scheduled repair of network, port and Compose conflicts. [Guide](DOCKER_HEALTH.md) · [Instrukcja](DOCKER_HEALTH.pl.md)
+
 Version 1.1.12 verifies a SQLite backup and checks available space before updating DCC Web. For an official Web container with its own local /data volume, a failed replacement can restore the verified database and files before the original image restarts. See the [changelog](CHANGELOG.md) for the English and Polish release notes.
 
 The Python runtime lives outside commonly mounted host project roots (including /opt). The image uses Python 3.12.16 on Alpine Linux 3.24 and a security rebuild of Docker Compose 5.8.1 with Go 1.27.5 and x/net 0.64.0. The separate zrok sidecar security audit remains unresolved. [Compose source and build details](compose/README.md)

@@ -37,6 +37,8 @@ DCC_CATALOG_FALLBACK_URLS = (
 SELF_LABEL = "com.hattimon.dcc-updater"
 SELF_UPDATE_HELPER_LABEL = "com.hattimon.dcc-updater-self-update-helper"
 SELF_IMAGE = "ghcr.io/hattimon/dcc-container-updater:latest"
+CONFLICT_PROBE_LABEL = "com.hattimon.dcc-updater.host-probe"
+CONFLICT_PORT_LABEL = "io.dcc.conflict-repair.ports"
 SELF_UPDATE_HELPER_NAME = "dcc-updater-self-update-helper"
 SELF_UPDATE_HANDOFF_SECONDS = 600
 DCC_WEB_IMAGE = "ghcr.io/hattimon/dcc-web"
@@ -433,6 +435,18 @@ class UpdateService:
         return None
 
     @staticmethod
+    def _keep_repaired_ports(container: Any, instructions: dict[str, Any] | None) -> dict[str, Any] | None:
+        """A repaired port conflict must survive the catalog's default mapping."""
+        labels = (container.attrs.get("Config") or {}).get("Labels") or {}
+        if labels.get(CONFLICT_PORT_LABEL) != "1" or not isinstance(instructions, dict):
+            return instructions
+        kept = copy.deepcopy(instructions)
+        for section, field in (("host_config", "PortBindings"), ("config", "ports")):
+            if isinstance(kept.get(section), dict):
+                kept[section].pop(field, None)
+        return kept
+
+    @staticmethod
     def _is_self(container: Any) -> bool:
         labels = (container.attrs.get("Config") or {}).get("Labels") or {}
         name = str(getattr(container, "name", "")).lstrip("/").lower()
@@ -442,6 +456,12 @@ class UpdateService:
     def _is_self_update_helper(container: Any) -> bool:
         labels = (container.attrs.get("Config") or {}).get("Labels") or {}
         return labels.get(SELF_UPDATE_HELPER_LABEL) == "true"
+
+    @classmethod
+    def _is_internal_helper(cls, container: Any) -> bool:
+        """Short-lived containers of the panel itself, hidden from the list."""
+        labels = (container.attrs.get("Config") or {}).get("Labels") or {}
+        return CONFLICT_PROBE_LABEL in labels or cls._is_self_update_helper(container)
 
     @staticmethod
     def _self_update_docker_socket_mount(container: Any) -> dict[str, Any] | None:
@@ -1871,7 +1891,7 @@ class UpdateService:
             elif compose:
                 _project, blocker = self._compose_update_blocker(container, target, all_containers)
             else:
-                instructions = self._catalog_update_instructions(current, apps)
+                instructions = self._keep_repaired_ports(container, self._catalog_update_instructions(current, apps))
                 blocker = self._port_conflict_reason(container, instructions, all_containers)
             blocker = runtime_blocker or blocker
             result.update(
@@ -1920,7 +1940,7 @@ class UpdateService:
         """List local containers without loading the catalog or contacting registries."""
         results = []
         for container in self.client.containers.list(all=True, ignore_removed=True):
-            if self._is_self_update_helper(container):
+            if self._is_internal_helper(container):
                 continue
             attrs = container.attrs
             image = str((attrs.get("Config") or {}).get("Image") or "")
@@ -1951,7 +1971,7 @@ class UpdateService:
         distributions: dict[str, dict] = {}
         containers = [
             container for container in self.client.containers.list(all=True, ignore_removed=True)
-            if not self._is_self_update_helper(container)
+            if not self._is_internal_helper(container)
         ]
         # Keep all local metadata for dependency/port checks, but inspect remote
         # images only for the explicitly requested, exact container IDs.
@@ -3180,7 +3200,7 @@ with tempfile.TemporaryDirectory(prefix='dcc-sqlite-') as directory:
                 if self._is_compose(container):
                     message = self._update_compose(container, current["target_image"], all_containers)
                 else:
-                    instructions = self._catalog_update_instructions(current["current_image"], apps)
+                    instructions = self._keep_repaired_ports(container, self._catalog_update_instructions(current["current_image"], apps))
                     message = self.update_one(container, current["target_image"], instructions)
                 output.append({"name": current["name"], "result": message, "ok": True})
             except Exception as exc:

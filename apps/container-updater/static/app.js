@@ -12,7 +12,7 @@ let autoScanOnRefresh = false;
 let scheduleState = null;
 let scheduleDirty = false;
 const scheduleTargets = new Set();
-const tabs = ['containers', 'compose', 'schedule', 'reports', 'settings'];
+const tabs = ['containers', 'compose', 'health', 'schedule', 'reports', 'settings'];
 let reportPage = 1;
 let reportSignature = '';
 const openReports = new Set();
@@ -481,7 +481,8 @@ async function loadReports(page = reportPage) {
     const row = element('article', 'report-row'); const header = element('div', 'report-row-header');
     const date = element('time', 'report-time', scheduleDate(entry.occurred_at, Intl.DateTimeFormat().resolvedOptions().timeZone)); date.dateTime = new Date(entry.occurred_at*1000).toISOString();
     let summary = entry.message || t('report_success_badge');
-    if (entry.status === 'error' || entry.status === 'warning') summary = t('report_issues', {count: entry.issues || entry.details.length || 1});
+    if (entry.kind.startsWith('conflict_') && entry.message) summary = entry.message;
+    else if (entry.status === 'error' || entry.status === 'warning') summary = t('report_issues', {count: entry.issues || entry.details.length || 1});
     else if (entry.updated) summary = t('report_success', {count: entry.updated});
     else if (['scan', 'schedule_scan'].includes(entry.kind)) summary = t('report_scan', {count: entry.scanned});
     header.append(date, element('span', '', t(`kind_${entry.kind}`)), element('span', `badge ${entry.status}`, t(`report_${entry.status}_badge`)), element('span', '', summary));

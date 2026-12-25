@@ -1,6 +1,6 @@
 """Small server-rendered authentication/shell dictionary; operational views use i18n.js."""
 EN={
-'Panele kontenerów':'Container panels',
+'Panele kontenerów':'Container panels','Stan Dockera i konflikty':'Docker Health and conflicts',
 'Łączenie z panelem…':'Connecting to the panel…',
 'Dostęp przez sesję DCC Web. Panel zachowuje własne logowanie. Aplikacje wymagające własnego originu mogą potrzebować osobnego reverse proxy.':'Access through your DCC Web session. The panel keeps its own sign-in. Apps that require their own origin may need a separate reverse proxy.',
 'Infrastruktura hosta Docker':'Docker host infrastructure','Odczytywanie infrastruktury…':'Reading infrastructure…',

@@ -17,7 +17,12 @@ EXCLUDED_PARTS = {".git", ".venv", ".data", ".review-data", "__pycache__", ".pyt
 def source_files() -> list[Path]:
     files = [ROOT / "LICENSE", ROOT / "dcc_catalog.py", ROOT / "dcc-catalog.json"]
     files.extend((ROOT / "catalog" / "media").rglob("*"))
-    files.append(ROOT / "apps" / "container-updater" / "updater.py")
+    updater = ROOT / "apps" / "container-updater"
+    files.extend(updater / name for name in (
+        "updater.py", "image_identity.py", "compose_config.py", "scheduler.py", "static/conflicts.js", "static/conflicts.css",
+        "compose/build.sh", "compose/go-lock.sha256", "compose/README.md",
+    ))
+    files.extend((updater / "conflicts").glob("*.py"))
     remote_access = ROOT / "apps" / "dcc-remote-access"
     files.extend(remote_access / name for name in (
         "VERSION", "compose.yaml", "supervise.sh", "README.md", "README.pl.md", "SECURITY.md",

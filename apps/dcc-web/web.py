@@ -43,6 +43,9 @@ MCP_GRANT_ACTIONS={"mcp.grant.pause","mcp.grant.resume","mcp.grant.revoke","mcp.
 REMOTE_CONFIRMATIONS = {"remote-access." + action for action in REMOTE_ACTIONS}
 REMOTE_WORKSPACE_JOBS = {"remote-access." + action for action in REMOTE_WORKSPACE_JOB_ACTIONS}
 
+# Successful changes that can introduce a network or port conflict.
+CONFLICT_SCAN_ACTIONS = {"install", "container.configure", "compose.up", "update.apply"}
+
 
 def profile_display_address(profile, info, panel_host):
     """Return the configured engine host, or the address used to open this panel for local profiles."""
@@ -174,6 +177,10 @@ def create_app(config=None, backend_factory=None, terminal_factory=None):
                 state.audit(owner, action, p["id"], 200)
                 if action in {"install", "uninstall"}:
                     installed_scans.invalidate(p["id"])
+                if action in CONFLICT_SCAN_ACTIONS and "containers.write" in p.get("permissions",[]):
+                    if progress:
+                        report(message="Docker Health")
+                    app.extensions["dcc_conflicts"].after_change(p["id"])
                 return result
             except Exception:
                 state.audit(owner, action, p["id"], 500)
@@ -338,13 +345,14 @@ def create_app(config=None, backend_factory=None, terminal_factory=None):
 
     @app.get("/docs/<name>")
     def documentation(name):
-        allowed = {"installation","configuration","profiles-security","security","catalogs","mcp","ai","themes-audio","feature-matrix","testing","panels"}
+        allowed = {"installation","configuration","profiles-security","security","catalogs","mcp","ai","themes-audio","feature-matrix","testing","panels","docker-health"}
         if name not in allowed:
             abort(404)
         labels = {"installation":"Instalacja i uruchamianie","configuration":"Profile i konfiguracja","profiles-security":"Profile, klucze i 2FA","security":"Bezpieczeństwo","catalogs":"Sklep i katalogi","mcp":"AI / MCP","ai":"Asystent AI","themes-audio":"Motywy i dźwięki","feature-matrix":"Macierz funkcji desktop / web","testing":"Testy i ograniczenia"}
         language = ui_language()
         docs = Path(__file__).parent/"docs"
         labels['panels']='Panele kontenerów'
+        labels['docker-health']='Stan Dockera i konflikty'
         localized = docs/(name+".pl.md") if language == "PL" else docs/(name+".md")
         source = (localized if localized.is_file() else docs/(name+".md")).read_text(encoding="utf-8")
         return render_template("documentation.html", doc_name=name, doc_label=labels[name], version=VERSION, rendered_content=Markup(render_markdown(source, allowed, language=language)))
@@ -1016,6 +1024,7 @@ def create_app(config=None, backend_factory=None, terminal_factory=None):
         if action not in {"check","apply"}:
             abort(404)
         confirmed(data,"update."+action,p["id"],target)
+        language=ui_language().lower()
         def work():
             service,client=updater_service(p)
             try:
@@ -1024,6 +1033,10 @@ def create_app(config=None, backend_factory=None, terminal_factory=None):
                     if results[0]["check_error"]:
                         raise EngineError(results[0]["message"])
                     return results
+                if "containers.write" in p.get("permissions",[]):
+                    blocker = app.extensions["dcc_conflicts"].update_blocker(p["id"],client.containers.get(target).name,language)
+                    if blocker:
+                        raise EngineError(blocker)
                 result = service.update_selected([target])[0]
                 if not result["ok"]:
                     raise EngineError(result["result"])
@@ -1186,6 +1199,9 @@ def create_app(config=None, backend_factory=None, terminal_factory=None):
         session.clear()
         return jsonify(ok=True)
 
+    from conflict_health import register_conflicts
+    register_conflicts(app,state,body,profile,confirmed,start_job,updater_service,ui_language)
+
     # MCP stdio uses explicit grants; HTTP/OAuth is a separate opt-in transport.
     from mcp_preview import register_mcp
     register_mcp(app,state,profile,reauthenticate,confirmed)
@@ -1245,6 +1261,7 @@ def main():
                 pass
             time.sleep(3600)
     threading.Thread(target=refresh_sources,name="dcc-catalog-refresh",daemon=True).start()
+    threading.Thread(target=app.extensions["dcc_conflicts"].recover,args=(app.extensions["dcc_jobs"],),name="dcc-conflict-recovery",daemon=True).start()
     from waitress import create_server, serve
     if args.port != REMOTE_PORT and Path("/.dockerenv").is_file() and Path("/var/run/docker.sock").is_socket():
         remote = app.extensions["dcc_remote_access"]

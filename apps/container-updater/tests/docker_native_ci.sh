@@ -39,9 +39,12 @@ exercise_store() (
     [[ "$actual" == "$expected" ]]
     docker exec "$qa" sh -ec 'mkdir -p /qa/src; touch /qa/isolated-engine'
     docker cp apps/container-updater/. "$qa:/qa/src"
-    for image in registry:3 caddy:2 ghcr.io/hattimon/dcc-container-updater:{1.1.9,1.1.10,1.1.11} ghcr.io/hattimon/dcc-web:{0.3.8,0.3.9}; do
+    for image in registry:3 busybox:1.37 caddy:2 ghcr.io/hattimon/dcc-container-updater:{1.1.9,1.1.10,1.1.11,1.1.12} ghcr.io/hattimon/dcc-web:{0.3.8,0.3.9}; do
         docker exec "$qa" docker pull "$image"
     done
+    # Conflict repair first, on the still empty engine; then hand over a clean one.
+    docker exec "$qa" sh /qa/src/tests/docker_conflict_repair.sh
+    docker exec "$qa" sh -ec 'docker rm -f $(docker ps -aq); docker network prune -f; docker volume prune -af; ip link del dcclan0; ip link del wg0; rm -rf /srv/*' >/dev/null
     docker exec -e DCC_PREBUILT_CANDIDATE=1 "$qa" sh /qa/src/tests/docker_self_update_bootstrap.sh
 )
 

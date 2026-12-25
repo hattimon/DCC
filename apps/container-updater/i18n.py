@@ -1,5 +1,7 @@
 """English/Polish interface and presentation-only diagnostic translations."""
 
+from conflicts.texts import TEXTS as CONFLICT_TEXTS
+
 STRINGS = {
     "title": ("Container updates", "Aktualizacje kontenerów"),
     "subtitle": ("Check your images. Choose what to update. Keep your configuration.", "Sprawdź obrazy. Wybierz aktualizacje. Zachowaj konfigurację."),
@@ -685,12 +687,27 @@ for _code, _en, _pl in (
     STRINGS['compose_code_' + _code] = (_en, _pl)
 
 
+# Conflict texts live with the shared package, which DCC Web uses as well.
+for _kind, _en, _pl in (
+    ('conflict_detected', 'Docker conflicts', 'Konflikty Docker'), ('conflict_new', 'Docker conflicts', 'Konflikty Docker'),
+    ('conflict_plan', 'Conflict repair plan', 'Plan naprawy konfliktu'), ('conflict_repaired', 'Conflict repair', 'Naprawa konfliktu'),
+    ('conflict_failed', 'Conflict repair', 'Naprawa konfliktu'), ('conflict_rollback', 'Conflict repair rollback', 'Wycofanie naprawy konfliktu'),
+    ('conflict_scan', 'Conflict scan', 'Skan konfliktów'), ('conflict_schedule', 'Scheduled conflict repair', 'Naprawa konfliktów z harmonogramu'),
+    ('conflict_repair', 'Conflict repair', 'Naprawa konfliktu'), ('conflict_recovery', 'Interrupted conflict repair', 'Przerwana naprawa konfliktu'),
+):
+    STRINGS['kind_' + _kind] = (_en, _pl)
+STRINGS['docker_health'] = CONFLICT_TEXTS['health']
+STRINGS['help_conflicts'] = ('Open Docker Health to see the cause and the proposed repair.', 'Otwórz Stan Dockera, aby zobaczyć przyczynę i proponowaną naprawę.')
+
+
 def strings(language: str) -> dict[str, str]:
     index = 1 if language == "pl" else 0
     return {key: pair[index] for key, pair in STRINGS.items()}
 
 
 def translate_text(text: str, language: str) -> str:
+    if text.startswith('conflict_') and text in CONFLICT_TEXTS:
+        return CONFLICT_TEXTS[text][1 if language == 'pl' else 0]
     compose_message = STRINGS.get('compose_code_' + text)
     if compose_message:
         return compose_message[1 if language == 'pl' else 0]
@@ -708,6 +725,12 @@ def localize_payload(value, language: str):
     if isinstance(value, list):
         return [localize_payload(item, language) for item in value]
     if isinstance(value, dict):
+        text = value.get("text")
+        if isinstance(text, dict) and set(text) == {"en", "pl"}:
+            # Parametrised messages are stored in both languages.
+            value = {key: item for key, item in value.items() if key != "text"}
+            value["result" if "result" in value else "message"] = text[language]
+            return {key: item if key in {"message", "result"} else localize_payload(item, language) for key, item in value.items()}
         return {
             key: translate_text(item, language) if key in {"message", "progress", "result", "error", "source", "auto_update_reason"} and isinstance(item, str)
             else localize_payload(item, language)

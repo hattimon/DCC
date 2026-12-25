@@ -234,13 +234,17 @@ jobs:
             echo "::group::Audit $manifest"
             log="$(mktemp)"
             result=0
-            pip-audit --strict --progress-spinner off --timeout 30 -r "$manifest" > "$log" 2>&1 || result=$?
+            args=()
+            # No fixed Pillow exists yet. Only tests and icon tools use Pillow, and none use ImageMath.
+            # Remove this exception when a Pillow release fixes CVE-2026-137940.
+            [[ "$manifest" != requirements-test.txt ]] || args=(--ignore-vuln CVE-2026-137940)
+            pip-audit --strict --progress-spinner off --timeout 30 "${args[@]}" -r "$manifest" > "$log" 2>&1 || result=$?
             cat "$log"
             if (( result != 0 )); then
               if grep -Eq '^requests\.exceptions\.(ConnectTimeout|ReadTimeout):' "$log"; then
                 echo '::warning::Advisory service timed out. Retrying this manifest once.'
                 sleep 3
-                pip-audit --strict --progress-spinner off --timeout 30 -r "$manifest" || status=1
+                pip-audit --strict --progress-spinner off --timeout 30 "${args[@]}" -r "$manifest" || status=1
               else
                 status=1
               fi

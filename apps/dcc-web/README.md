@@ -1,4 +1,6 @@
-# DCC Web 0.3.9
+# DCC Web 0.4.0
+
+Web 0.4.0 adds **Docker Health** for administrators: it finds network, port and Compose conflicts on the host of the selected profile and repairs them with a plan, backup, health check and rollback. [Guide](docs/docker-health.md) · [Release notes](RELEASE_NOTES_0.4.0.md)
 
 Web 0.3.9 adds one-click safe updates for external DCC Container Updater installations with automatic WAL-verified `/data` backup and rollback, and moves the Python runtime and app files outside `/opt`. The separate zrok sidecar remains subject to an unresolved security audit. [Release notes](RELEASE_NOTES_0.3.9.md)
 
@@ -48,7 +50,7 @@ For a fresh checkout, create a Python 3.12 environment and install `apps/dcc-web
 
 ## Install on Windows, macOS or Linux
 
-Download the [DCC Web source package](https://github.com/hattimon/DCC/releases/download/dcc-web-v0.3.9/DCC-Web-0.3.9-source.zip), extract it, and run the bundled installer from the extracted `DCC-Web-0.3.9` directory:
+Download the [DCC Web source package](https://github.com/hattimon/DCC/releases/download/dcc-web-v0.4.0/DCC-Web-0.4.0-source.zip), extract it, and run the bundled installer from the extracted `DCC-Web-0.4.0` directory:
 
 ```powershell
 py -3.12 apps/dcc-web/install.py

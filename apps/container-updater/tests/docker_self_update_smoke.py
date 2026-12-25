@@ -246,10 +246,10 @@ def expect_current(session):
 def update_from_web(client, target, suffix):
     """Use the authenticated DCC Web 0.3.9 job against the isolated Docker engine."""
     retag(REPOSITORY, "latest", target, "external-web-update")
-    client.images.get(IMAGE + ":1.1.11").tag(IMAGE, "latest")
+    client.images.get(IMAGE + ":1.1.12").tag(IMAGE, "latest")
     data = f"dcc-qa-external-{suffix}"
     panel = start_panel(client, IMAGE + ":latest", data, readonly_opt=True)
-    expect_version(panel, "1.1.11")
+    expect_version(panel, "1.1.12")
     origin = "http://127.0.0.1:8789"
     web = client.containers.run(
         "ghcr.io/hattimon/dcc-web:0.3.9", name=f"dcc-qa-external-web-{suffix}",
@@ -320,7 +320,7 @@ def main():
     retag(REPOSITORY, "latest", good, "in-panel-upgrade")
     client.images.pull(good_ref)
 
-    for source_version in ("1.1.9", "1.1.11"):
+    for source_version in ("1.1.9", "1.1.11", "1.1.12"):
         data = f"dcc-qa-{source_version.replace('.', '')}-{suffix}"
         first = start_panel(client, f"{IMAGE}:{source_version}", data, readonly_opt=True)
         expect_version(first, source_version)

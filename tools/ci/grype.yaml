@@ -1,0 +1,20 @@
+# Reviewed exceptions for audit-image.sh. Grype matches these by version only.
+# Each rule covers one package version. Remove a rule when a fixed release exists.
+ignore:
+  # SQLite through 3.55.0: heap overflows in FTS5, no fixed release. Both images ship
+  # SQLite without FTS5, and both Dockerfiles stop the build if the module is present.
+  - vulnerability: CVE-2026-154739
+    package: {name: sqlite-libs, version: 3.54.1-r2, type: apk}
+  - vulnerability: CVE-2026-154740
+    package: {name: sqlite-libs, version: 3.54.1-r2, type: apk}
+  - vulnerability: CVE-2026-154739
+    package: {name: sqlite-libs, version: 3.55.0-r0, type: apk}
+  - vulnerability: CVE-2026-154740
+    package: {name: sqlite-libs, version: 3.55.0-r0, type: apk}
+  # Docker Engine registry fallback. Buildx links only pkg/namesgenerator from this module.
+  - vulnerability: CVE-2026-92543
+    package:
+      name: github.com/docker/docker
+      version: v28.5.2+incompatible
+      type: go-module
+      location: "/usr/libexec/docker/cli-plugins/docker-buildx"
