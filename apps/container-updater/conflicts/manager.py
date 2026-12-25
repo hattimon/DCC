@@ -46,6 +46,7 @@ class ConflictManager:
         self.startup_scan = True
         self.active = False
         self.retry_at = 0.0
+        self.changes: Callable[[], int] = lambda: 0  # Counts jobs that may change containers.
 
     # Settings -------------------------------------------------------------
 
@@ -436,9 +437,18 @@ class ConflictManager:
         return mark["at"]
 
     def _run_scan(self, now: float, progress: Progress) -> dict[str, Any]:
+        """Background diagnosis. It never blocks other work, so a change made meanwhile voids it."""
         reason = "scheduled" if self._advance_time("next_scan", self.settings["scan_schedule"], now) else "startup" if self.startup_scan else "periodic"
-        self.startup_scan = False
-        return self.scan(progress, reason)
+        self.startup_scan, changes = False, self.changes()
+        with self._service() as service:
+            snapshot = self._snapshot(service, progress)
+            if self.changes() != changes:
+                self.startup_scan = True  # Containers changed while they were read. Scan again.
+                with self.lock:
+                    self.cached = None
+                return {"superseded": True}
+            self._record(snapshot, reason)
+        return self.counters()
 
     def _run_scheduled(self, now: float, progress: Progress) -> dict[str, Any]:
         items = self.store.mark("scheduled", [])

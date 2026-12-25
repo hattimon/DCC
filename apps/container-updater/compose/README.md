@@ -1,6 +1,6 @@
 # Docker Compose 5.8.1 security rebuild
 
-DCC Container Updater 1.1.12 builds the upstream Compose CLI from revision
+DCC Container Updater and DCC Web build the upstream Compose CLI from revision
 `60046ef6022f64924562cb01806aaee0353ea5a1`. The source archive is SHA-256
 pinned in the Dockerfile and was compared file by file with the signed tag.
 The tag object `d31fa8b4735c9ca2de339d1c4ce2f4091674837a` was verified with
@@ -26,7 +26,7 @@ CVE-2026-97047, CVE-2026-97048, CVE-2026-97049 and CVE-2026-97050.
 [Go multipart advisory](https://pkg.go.dev/vuln/GO-2026-7039) ·
 [Go JSON advisory](https://pkg.go.dev/vuln/GO-2026-7038)
 
-The runtime image contains the Compose binary, its SHA-256 and embedded Go
+Each runtime image contains the Compose binary, its SHA-256 and embedded Go
 build information, the resolved module lock, and the notices for Compose,
 Go and linked modules. They are under `/usr/local/share/doc/docker-compose`.
 The GitHub Actions build attaches an SBOM and provenance to each platform

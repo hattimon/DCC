@@ -648,6 +648,15 @@ class ScheduleTests(Case):
         self.assertIsNotNone(job)
         return job[0], job[1](lambda _m: None)
 
+    def test_background_scan_is_repeated_when_containers_change_meanwhile(self):
+        ticks = iter((0, 1, 1, 1))
+        self.manager.changes = lambda: next(ticks)
+        self.assertEqual(self.run_job(time.time())[1], {"superseded": True})
+        self.assertIsNone(self.manager.overview()["last_scan"])
+        self.assertIsNone(self.manager.cached)
+        self.assertEqual(self.run_job(time.time())[0], "conflict_scan")
+        self.assertIsNotNone(self.manager.overview()["last_scan"])
+
     def finish_startup(self):
         self.assertEqual(self.run_job(time.time())[0], "conflict_scan")
         self.assertIsNone(self.manager.next_job(time.time()))

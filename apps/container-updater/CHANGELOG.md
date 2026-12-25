@@ -10,6 +10,8 @@ Harmonogram może naprawiać konflikty po aktualizacjach kontenerów lub o wyzna
 
 Repairing a Compose project requires write access to that project folder; read-only mounts allow diagnosis only. Existing settings and data are kept. / Naprawa projektu Compose wymaga prawa zapisu do jego katalogu; montowania tylko do odczytu pozwalają na samą diagnostykę. Dotychczasowe ustawienia i dane pozostają zachowane.
 
+The image updates krb5 (CVE-2026-155441) and builds SQLite without the unused FTS5 module (CVE-2026-154739, CVE-2026-154740). / Obraz aktualizuje krb5 (CVE-2026-155441) i zawiera SQLite bez nieużywanego modułu FTS5 (CVE-2026-154739, CVE-2026-154740).
+
 [Docker Health guide](DOCKER_HEALTH.md) · [Instrukcja: Stan Dockera](DOCKER_HEALTH.pl.md)
 
 # DCC Container Updater 1.1.12

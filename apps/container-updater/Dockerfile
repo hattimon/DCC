@@ -45,9 +45,10 @@ RUN --mount=from=runtime-apks,source=/out,target=/tmp/runtime-apks \
     apk upgrade --no-cache \
     && apk add --no-cache --keys-dir /tmp/runtime-apks/keys /tmp/runtime-apks/*.apk \
     && apk info -v > /tmp/runtime-package-versions \
-    && for package in busybox-1.37.0-r35 busybox-binsh-1.37.0-r35 ssl_client-1.37.0-r35 sqlite-libs-3.54.1-r1; do \
+    && for package in busybox-1.37.0-r35 busybox-binsh-1.37.0-r35 ssl_client-1.37.0-r35 sqlite-libs-3.54.1-r2; do \
         grep -Fx "$package" /tmp/runtime-package-versions || exit 1; \
     done \
+    && python3.12 -c "import sqlite3; o=[r[0] for r in sqlite3.connect(':memory:').execute('PRAGMA compile_options')]; assert 'ENABLE_FTS4' in o and 'ENABLE_FTS5' not in o, o" \
     && python3.12 -m venv /usr/local/lib/dcc-updater/venv
 COPY --from=runtime-apks /out/sources/ /usr/local/share/doc/dcc-updater-runtime/
 COPY runtime/README.md /usr/local/share/doc/dcc-updater-runtime/DCC-BUILD.md

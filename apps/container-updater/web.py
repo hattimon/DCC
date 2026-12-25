@@ -42,6 +42,7 @@ SESSION_SECONDS = 8 * 60 * 60
 
 class JobManager:
     def __init__(self, on_complete=None) -> None:
+        self.changes = 0  # Started jobs that may change containers.
         self._lock = threading.RLock()
         self.instance = secrets.token_urlsafe(12)
         self.on_complete = on_complete
@@ -70,6 +71,7 @@ class JobManager:
                     return False, {**self.snapshot(), 'error': 'conflict_step_recovery'}
                 if kind not in {'compose_schedule', 'conflict_recovery'} and self.mutation_guard and self.mutation_guard():
                     return False, {**self.snapshot(), 'error': 'compose_admin_intervention'}
+                self.changes += 1
             if self._state["id"]:
                 self._history[self._state["id"]] = self.snapshot()
                 if len(self._history) > 20:
@@ -637,8 +639,22 @@ def create_app(
                 or manager.snapshot()["status"] in {"queued", "running"}):
             return False  # Repairs wait until updates are finished.
         due = conflict_manager.next_job(moment)
+        if due and due[0] == "conflict_scan":
+            return conflict_scan(due[1])
         return manager.start(*due)[0] if due else False
 
+    def conflict_scan(work: Callable[[Callable[[str], None]], Any]) -> bool:
+        """Diagnose beside the job queue, so the panel accepts other actions meanwhile."""
+        if any(thread.is_alive() for thread in scan_threads):
+            return False
+        thread = threading.Thread(target=work, args=(lambda _message: None,), name="dcc-updater-conflict-scan", daemon=True)
+        scan_threads[:] = [thread]
+        thread.start()
+        return True
+
+    scan_threads: list[threading.Thread] = []
+    conflict_manager.changes = lambda: manager.changes
+    app.extensions["dcc_updater_conflict_scans"] = scan_threads
     app.extensions["dcc_updater_scheduler_tick"] = scheduler_tick
     app.extensions["dcc_updater_conflict_tick"] = conflict_tick
     scheduler_stop = threading.Event()
