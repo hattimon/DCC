@@ -215,6 +215,8 @@ Materiały podmiotów trzecich podlegają ich własnym licencjom lub prawom wła
 
 ## DCC Web
 
+DCC Web **0.4.0** adds Docker Health: it finds network, port and Compose conflicts and repairs them with a plan, backup and rollback. DCC Container Updater **1.2.0** can also run repairs on a schedule. / **0.4.0** dodaje Stan Dockera: wykrywa konflikty sieci, portów i Compose oraz naprawia je z planem, kopią i wycofaniem. DCC Container Updater **1.2.0** może też naprawiać według harmonogramu. [Release / Wydanie 0.4.0](https://github.com/hattimon/DCC/releases/tag/dcc-web-v0.4.0)
+
 DCC Web **0.3.9** adds one-click updates for external DCC Container Updater installations and moves the Web runtime outside `/opt`. / **0.3.9** dodaje aktualizację zewnętrznych instalacji DCC Container Updater jednym kliknięciem i przenosi środowisko uruchomieniowe Web poza `/opt`. [Release / Wydanie 0.3.9](https://github.com/hattimon/DCC/releases/tag/dcc-web-v0.3.9)
 
 DCC Web **0.3.8** uses Wolfi and updated Docker tooling. / **0.3.8** korzysta z Wolfi i zaktualizowanych narzędzi Docker. The separate zrok audit remains unresolved. / Osobny audyt zrok pozostaje nierozwiązany. [Release notes / Opis wydania](https://github.com/hattimon/DCC/releases/tag/dcc-web-v0.3.8)
