@@ -1,6 +1,6 @@
 FROM docker:29.10.2-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 AS cli
 # Compose is built like in DCC Container Updater: upstream source with a patched Go toolchain.
-FROM --platform=$BUILDPLATFORM cgr.dev/chainguard/wolfi-base:latest@sha256:cfff18f50a493b2187d38f35387a4ba2c906ecbc9fc80c3434fdb526837ed063 AS compose-toolchain
+FROM --platform=$BUILDPLATFORM cgr.dev/chainguard/wolfi-base:latest@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc AS compose-toolchain
 ENV PATH="/usr/local/go/bin:${PATH}" \
     GOTOOLCHAIN=local \
     GOPROXY=https://proxy.golang.org \
@@ -26,7 +26,7 @@ RUN --network=none /bin/sh /compose-build/build.sh compile
 
 # SQLite 3.55.0 has heap overflows in FTS5 (CVE-2026-154739, CVE-2026-154740) and no fixed
 # release. DCC does not use FTS5, so this build has the options of the Wolfi package without it.
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cfff18f50a493b2187d38f35387a4ba2c906ecbc9fc80c3434fdb526837ed063 AS sqlite
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc AS sqlite
 RUN apk add --no-cache build-base
 ADD --checksum=sha256:1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8 https://www.sqlite.org/2026/sqlite-autoconf-3550000.tar.gz /tmp/sqlite.tar.gz
 RUN mkdir /src /out && tar -xzf /tmp/sqlite.tar.gz --strip-components=1 -C /src \
@@ -39,7 +39,7 @@ RUN mkdir /src /out && tar -xzf /tmp/sqlite.tar.gz --strip-components=1 -C /src 
         -Wl,-soname,libsqlite3.so.0 -Wl,-z,relro -Wl,-z,now -o /out/libsqlite3.so.3.55.0 /src/sqlite3.c -lm \
     && strip --strip-unneeded /out/libsqlite3.so.3.55.0
 
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cfff18f50a493b2187d38f35387a4ba2c906ecbc9fc80c3434fdb526837ed063
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc
 LABEL io.dcc.web.remote-maintenance="1"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/home/dcc DCC_WEB_DATA=/data DCC_WEB_CONTAINER_NAME=dcc-web
 RUN apk upgrade --no-cache \
