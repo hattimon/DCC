@@ -16,24 +16,24 @@ A cross-platform desktop control panel for managing Docker on Windows and Debian
 <!-- dcc-release-links:start -->
 [![Windows EXE v1.3.12](https://img.shields.io/badge/Windows-EXE%20v1.3.12-blue)](https://github.com/hattimon/DCC/releases/download/v1.3.12/DockerControlCenter-Setup-1.3.12.exe)
 [![Linux DEB v1.3.12](https://img.shields.io/badge/Linux-DEB%20v1.3.12-orange)](https://github.com/hattimon/DCC/releases/download/v1.3.12/DockerControlCenter_1.3.12_amd64.deb)
-[![DCC Web v0.3.9](https://img.shields.io/badge/DCC%20Web-v0.3.9-20bfc8?logo=docker&logoColor=white)](https://github.com/hattimon/DCC/releases/download/dcc-web-v0.3.9/DCC-Web-0.3.9-source.zip)
-[![DCC Container Updater v1.1.12](https://img.shields.io/badge/DCC%20Container%20Updater-v1.1.12-2496ED?logo=docker&logoColor=white)](https://github.com/hattimon/DCC/releases/tag/updater-v1.1.12)
+[![DCC Web v0.4.0](https://img.shields.io/badge/DCC%20Web-v0.4.0-20bfc8?logo=docker&logoColor=white)](https://github.com/hattimon/DCC/releases/download/dcc-web-v0.4.0/DCC-Web-0.4.0-source.zip)
+[![DCC Container Updater v1.2.0](https://img.shields.io/badge/DCC%20Container%20Updater-v1.2.0-2496ED?logo=docker&logoColor=white)](https://github.com/hattimon/DCC/releases/tag/updater-v1.2.0)
 
 DCC Web: Windows, macOS, Linux · Docker Compose.
 
 [Install DCC Web (EN)][dcc-web-install-en] · [Instalacja DCC Web (PL)][dcc-web-install-pl]
 
-Release notes / Opisy wydań: [DCC Desktop 1.3.12](https://github.com/hattimon/DCC/releases/tag/v1.3.12) · [DCC Web 0.3.9](https://github.com/hattimon/DCC/releases/tag/dcc-web-v0.3.9) · [DCC Container Updater 1.1.12](https://github.com/hattimon/DCC/releases/tag/updater-v1.1.12) · [All releases / Wszystkie wydania](https://github.com/hattimon/DCC/releases)
+Release notes / Opisy wydań: [DCC Desktop 1.3.12](https://github.com/hattimon/DCC/releases/tag/v1.3.12) · [DCC Web 0.4.0](https://github.com/hattimon/DCC/releases/tag/dcc-web-v0.4.0) · [DCC Container Updater 1.2.0](https://github.com/hattimon/DCC/releases/tag/updater-v1.2.0) · [All releases / Wszystkie wydania](https://github.com/hattimon/DCC/releases)
 
-[dcc-web-overview]: https://github.com/hattimon/DCC/blob/dcc-web-v0.3.9/apps/dcc-web/README.md
-[dcc-web-install-en]: https://github.com/hattimon/DCC/blob/dcc-web-v0.3.9/apps/dcc-web/docs/installation.md
-[dcc-web-install-pl]: https://github.com/hattimon/DCC/blob/dcc-web-v0.3.9/apps/dcc-web/docs/installation.pl.md
-[dcc-web-features-en]: https://github.com/hattimon/DCC/blob/dcc-web-v0.3.9/apps/dcc-web/docs/feature-matrix.md
-[dcc-web-features-pl]: https://github.com/hattimon/DCC/blob/dcc-web-v0.3.9/apps/dcc-web/docs/feature-matrix.pl.md
-[dcc-web-mcp-en]: https://github.com/hattimon/DCC/blob/dcc-web-v0.3.9/apps/dcc-web/docs/mcp.md
-[dcc-web-mcp-pl]: https://github.com/hattimon/DCC/blob/dcc-web-v0.3.9/apps/dcc-web/docs/mcp.pl.md
-[dcc-updater-docs]: https://github.com/hattimon/DCC/blob/updater-v1.1.12/apps/container-updater/README.md
-[dcc-updater-install]: https://github.com/hattimon/DCC/blob/updater-v1.1.12/apps/container-updater/README.md#install
+[dcc-web-overview]: https://github.com/hattimon/DCC/blob/dcc-web-v0.4.0/apps/dcc-web/README.md
+[dcc-web-install-en]: https://github.com/hattimon/DCC/blob/dcc-web-v0.4.0/apps/dcc-web/docs/installation.md
+[dcc-web-install-pl]: https://github.com/hattimon/DCC/blob/dcc-web-v0.4.0/apps/dcc-web/docs/installation.pl.md
+[dcc-web-features-en]: https://github.com/hattimon/DCC/blob/dcc-web-v0.4.0/apps/dcc-web/docs/feature-matrix.md
+[dcc-web-features-pl]: https://github.com/hattimon/DCC/blob/dcc-web-v0.4.0/apps/dcc-web/docs/feature-matrix.pl.md
+[dcc-web-mcp-en]: https://github.com/hattimon/DCC/blob/dcc-web-v0.4.0/apps/dcc-web/docs/mcp.md
+[dcc-web-mcp-pl]: https://github.com/hattimon/DCC/blob/dcc-web-v0.4.0/apps/dcc-web/docs/mcp.pl.md
+[dcc-updater-docs]: https://github.com/hattimon/DCC/blob/updater-v1.2.0/apps/container-updater/README.md
+[dcc-updater-install]: https://github.com/hattimon/DCC/blob/updater-v1.2.0/apps/container-updater/README.md#install
 <!-- dcc-release-links:end -->
 
 ### Automatic DCC Web updates / Automatyczne aktualizacje DCC Web
@@ -214,6 +214,8 @@ Third-party assets are covered by their respective licenses or ownership terms. 
 Materiały podmiotów trzecich podlegają ich własnym licencjom lub prawom właścicieli.
 
 ## DCC Web
+
+DCC Web **0.4.0** adds Docker Health: it finds network, port and Compose conflicts and repairs them with a plan, backup and rollback. DCC Container Updater **1.2.0** can also run repairs on a schedule. / **0.4.0** dodaje Stan Dockera: wykrywa konflikty sieci, portów i Compose oraz naprawia je z planem, kopią i wycofaniem. DCC Container Updater **1.2.0** może też naprawiać według harmonogramu. [Release / Wydanie 0.4.0](https://github.com/hattimon/DCC/releases/tag/dcc-web-v0.4.0)
 
 DCC Web **0.3.9** adds one-click updates for external DCC Container Updater installations and moves the Web runtime outside `/opt`. / **0.3.9** dodaje aktualizację zewnętrznych instalacji DCC Container Updater jednym kliknięciem i przenosi środowisko uruchomieniowe Web poza `/opt`. [Release / Wydanie 0.3.9](https://github.com/hattimon/DCC/releases/tag/dcc-web-v0.3.9)
 
