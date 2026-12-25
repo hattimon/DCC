@@ -176,8 +176,10 @@ class NotificationService:
         if not config['enabled'] or self.storage_error:
             return
         is_compose = str(event.get('kind', '')).startswith('compose_')
+        # The conflict settings already decided whether this event is wanted.
+        is_conflict = str(event.get('kind', '')).startswith('conflict_') and bool(event.get('text'))
         preference = {'info': 'compose_info', 'running': 'compose_progress', 'success': 'compose_success'}.get(event.get('status'))
-        if event.get('status') not in ('error', 'warning') and not (is_compose and preference and config[preference]):
+        if event.get('status') not in ('error', 'warning') and not is_conflict and not (is_compose and preference and config[preference]):
             return
         if event.get('kind') in ('scan','self_update_check','schedule_scan') and not config['scan_errors']:
             return
@@ -195,8 +197,12 @@ class NotificationService:
         title = 'DCC Container Updater · błąd aktualizacji' if language == 'pl' else 'DCC Container Updater · update issue'
         if str(event.get('kind', '')).startswith('compose_'):
             title = 'DCC Container Updater · Docker Compose'
+        elif event.get('text'):
+            title = 'DCC Container Updater · konflikty Docker' if language == 'pl' else 'DCC Container Updater · Docker conflicts'
         lines = [title, time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(event['occurred_at']))]
-        if event.get('message'):
+        if event.get('text'):
+            lines.append(redact(event['text'][language])[:1000])
+        elif event.get('message'):
             from i18n import STRINGS
             code = 'compose_code_' + event['message']
             message = STRINGS[code][1 if language == 'pl' else 0] if code in STRINGS else translate_text(redact(event['message']), language)

@@ -8,7 +8,7 @@ export async function api(path,options={}){
  const response=await fetch(url,{credentials:'same-origin',...options,headers:{...headers,...options.headers}});
  const value=await response.json().catch(()=>({error:'Nieprawidłowa odpowiedź serwera'}));
  if(response.status===401){location.assign('/login');throw Error(t('Sesja wygasła'));}
- if(!response.ok)throw Error(t(value.error||'Nie udało się wykonać operacji'));
+ if(!response.ok)throw Object.assign(Error(t(value.error||'Nie udało się wykonać operacji')),{code:value.code,params:value.params});
  return value;
 }
 export const post=(path,data)=>api(path,{method:'POST',data});

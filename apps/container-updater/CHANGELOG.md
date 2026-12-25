@@ -1,3 +1,17 @@
+# DCC Container Updater 1.2.0
+
+The new **Docker Health** tab finds Docker networks that overlap a LAN, VPN or each other, taken TCP/UDP ports, duplicate static addresses and Compose problems. Automatic and manual repair show a plan with differences and risk, save a verified backup, recreate only the affected services, check their health and roll back a failed or interrupted change. Your Compose files are not edited; DCC writes a separate override that later updates keep.
+
+Nowa karta **Stan Dockera** wykrywa sieci Dockera nakładające się na LAN, VPN lub siebie nawzajem, zajęte porty TCP/UDP, zdublowane stałe adresy oraz problemy Compose. Naprawa automatyczna i ręczna pokazuje plan z różnicami i ryzykiem, zapisuje zweryfikowaną kopię, odtwarza tylko potrzebne usługi, sprawdza ich działanie i wycofuje zmianę nieudaną lub przerwaną. Pliki Compose użytkownika pozostają bez zmian; DCC zapisuje osobny override, który zachowują późniejsze aktualizacje.
+
+The schedule can repair conflicts after container updates or at a set hour. Automatic repair is off by default, never runs together with updates, and high-risk changes always wait for approval. Conflict alerts can be turned off separately; detection keeps working. An update of a container with an active conflict is skipped and reported.
+
+Harmonogram może naprawiać konflikty po aktualizacjach kontenerów lub o wyznaczonej godzinie. Automatyczna naprawa jest domyślnie wyłączona, nie działa równocześnie z aktualizacjami, a zmiany wysokiego ryzyka zawsze czekają na zgodę. Powiadomienia o konfliktach można wyłączyć osobno, bez wyłączania wykrywania. Aktualizacja kontenera z aktywnym konfliktem jest pomijana i trafia do raportu.
+
+Repairing a Compose project requires write access to that project folder; read-only mounts allow diagnosis only. Existing settings and data are kept. / Naprawa projektu Compose wymaga prawa zapisu do jego katalogu; montowania tylko do odczytu pozwalają na samą diagnostykę. Dotychczasowe ustawienia i dane pozostają zachowane.
+
+[Docker Health guide](DOCKER_HEALTH.md) · [Instrukcja: Stan Dockera](DOCKER_HEALTH.pl.md)
+
 # DCC Container Updater 1.1.12
 
 Docker Compose 5.8.1 is built from verified upstream source with Go 1.27.5 and golang.org/x/net 0.64.0. Native images include SBOM and build provenance. Stable tags are assigned after both platform digests pass the Grype audit.

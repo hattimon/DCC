@@ -111,7 +111,7 @@ class ReportStore:
             visible = copy.deepcopy(entries[(page-1)*10:page*10])
             for entry in visible:
                 if entry.get('status') in {'error', 'warning'}:
-                    entry['help_codes'] = guidance_codes([entry.get('message', ''), *[item.get('result', '') for item in entry.get('details', []) if isinstance(item, dict)]])
+                    entry['help_codes'] = ['conflicts'] if str(entry.get('kind', '')).startswith('conflict_') else guidance_codes([entry.get('message', ''), *[item.get('result', '') for item in entry.get('details', []) if isinstance(item, dict)]])
             return {'entries': visible, 'page': page,
                     'pages': pages, 'total': len(entries), 'storage_error': self.storage_error}
 
@@ -225,8 +225,8 @@ class ReportStore:
 
     def record_job(self, job):
         kind, result = job.get('kind'), job.get('results') or {}
-        if str(kind).startswith('compose_') and job.get('status') != 'error':
-            return  # The persistent Compose engine records its own stage events.
+        if str(kind).startswith(('compose_', 'conflict_')) and job.get('status') != 'error':
+            return  # The persistent engines record their own events.
         if isinstance(result, dict) and result.get('waiting'):
             return
         if job.get('status') == 'error':
@@ -247,7 +247,8 @@ class ReportStore:
             return
         outcomes = result.get('updates', []) if isinstance(result, dict) else []
         containers = result.get('containers', []) if isinstance(result, dict) else result if isinstance(result, list) else []
-        failures = [{'name': item.get('name', ''), 'result': str(item.get('result', ''))[:1000]} for item in outcomes if not item.get('ok')]
+        failures = [{'name': item.get('name', ''), 'result': str(item.get('result', ''))[:1000], **({'text': item['text']} if item.get('text') else {})}
+                    for item in outcomes if not item.get('ok')]
         issues = [{'name': item.get('name', ''), 'result': str(item.get('auto_update_reason') or item.get('message', ''))[:1000]} for item in containers
                   if not item.get('is_panel') and (item.get('check_error') or (item.get('update_available') and not item.get('supported')))]
         scan_operation = kind == 'scan' or (kind == 'auto_update' and not outcomes) or (kind == 'schedule' and isinstance(result, dict) and result.get('action') == 'scan')

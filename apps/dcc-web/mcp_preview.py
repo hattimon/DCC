@@ -36,6 +36,7 @@ READ_TOOLS = {
     "list_images": "List Docker images",
     "list_volumes": "List Docker volumes",
     "list_networks": "List Docker networks",
+    "list_conflicts": "List Docker network, port and Compose conflicts found by the last DCC scan; does not start a scan or a repair",
 }
 WRITE_TOOLS = {
     "container_start": "Start an authorized container",
@@ -205,6 +206,7 @@ READ_SCHEMAS = {
     "list_images": {"required": ["profile"]},
     "list_volumes": {"required": ["profile"]},
     "list_networks": {"required": ["profile"]},
+    "list_conflicts": {"required": ["profile"]},
 }
 for _name in ACTION_TOOLS:
     READ_SCHEMAS[_name] = {"required": ["profile", "container"], "properties": {"container": {"type": "string"}}}
@@ -551,6 +553,9 @@ class MCPService:
         profile = self.state.profile(profile_id, private=True)
         if not required_capabilities(name) <= set(profile.get("permissions", ["read"])):
             raise PermissionError("Profile permission was revoked")
+        if name == "list_conflicts":
+            from conflict_health import ConflictHealth
+            return ConflictHealth(self.state, None).known(profile_id)
         engine = self.factory(profile)
         if name in WRITE_TOOLS:
             with profile_operation(self.state.directory, profile_id):

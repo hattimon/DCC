@@ -1,6 +1,8 @@
 // Only authored UI strings/template fragments are translated. Interpolated Docker data is preserved.
 let language='EN';
 const pairs=`
+Stan Dockera — konflikty i automatyczna naprawa|Docker Health — conflicts and automatic repair
+Konflikty sieci, portów i projektów Compose na hoście wybranego profilu.|Network, port and Compose conflicts on the host of the selected profile.
 Automatycznie otwieraj panele zdalne przez DCC Web|Automatically open remote panels through DCC Web
 Przy publicznym wejściu panele otwierają się przez sesję DCC. Lokalne linki i kopiowane adresy pozostają bezpośrednie. Panel zachowuje własne logowanie.|Public access opens panels through your DCC session. Local links and copied addresses stay direct. Each panel keeps its own sign-in.
 Ustaw adres hosta paneli w profilu|Set the panel host address in the profile

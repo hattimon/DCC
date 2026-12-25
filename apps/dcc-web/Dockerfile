@@ -22,8 +22,9 @@ RUN printf '%s\n' '#!/bin/sh' 'exec /usr/local/lib/dcc-web/venv/bin/python "$@"'
     && chmod 0755 /usr/local/bin/python
 COPY dcc_catalog.py dcc-catalog.json ./
 COPY catalog/media ./catalog/media
-COPY apps/container-updater/image_identity.py ./apps/container-updater/image_identity.py
-COPY apps/container-updater/updater.py ./apps/container-updater/updater.py
+COPY apps/container-updater/image_identity.py apps/container-updater/updater.py apps/container-updater/compose_config.py apps/container-updater/scheduler.py ./apps/container-updater/
+COPY apps/container-updater/conflicts ./apps/container-updater/conflicts
+COPY apps/container-updater/static/conflicts.js apps/container-updater/static/conflicts.css ./apps/container-updater/static/
 COPY apps/dcc-remote-access/supervise.sh ./apps/dcc-remote-access/supervise.sh
 COPY apps/dcc-web ./apps/dcc-web
 # Compatibility for existing Container Updater 1.1.x remote-maintenance exec path

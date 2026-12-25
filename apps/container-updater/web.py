@@ -29,6 +29,9 @@ from notifications import NotificationService
 from registry_access import RegistryAccessStore
 from compose_manager import SafeComposeManager
 from compose_config import ComposeBlocked
+from conflicts import ConflictError, ConflictManager
+from conflicts.manager import ConflictApi
+from conflicts.texts import catalogue as conflict_catalogue, message as conflict_message
 from cinema_windows import export_script as export_windows_cinema_script
 from image_identity import sha256
 from file_storage import atomic_write as _atomic_write
@@ -44,6 +47,7 @@ class JobManager:
         self.on_complete = on_complete
         self.mutation_guard = None
         self.panel_guard = None
+        self.recovery_guard = None
         self._history: dict[str, dict[str, Any]] = {}
         self._state: dict[str, Any] = {"id": None, "instance": self.instance, "kind": None, "status": "idle", "progress": "", "results": []}
 
@@ -58,10 +62,13 @@ class JobManager:
         with self._lock:
             if self._state["status"] in {"queued", "running"}:
                 return False, self.snapshot()
-            if kind in {'update', 'auto_update', 'self_update', 'schedule', 'compose_execute', 'compose_schedule'}:
+            if kind in {'update', 'auto_update', 'self_update', 'schedule', 'compose_execute', 'compose_schedule',
+                        'conflict_repair', 'conflict_rollback', 'conflict_schedule', 'conflict_recovery'}:
                 if self.panel_guard and self.panel_guard():
                     return False, {**self.snapshot(), 'error': 'Trwa aktualizacja panelu.'}
-                if kind != 'compose_schedule' and self.mutation_guard and self.mutation_guard():
+                if kind != 'conflict_recovery' and self.recovery_guard and self.recovery_guard():
+                    return False, {**self.snapshot(), 'error': 'conflict_step_recovery'}
+                if kind not in {'compose_schedule', 'conflict_recovery'} and self.mutation_guard and self.mutation_guard():
                     return False, {**self.snapshot(), 'error': 'compose_admin_intervention'}
             if self._state["id"]:
                 self._history[self._state["id"]] = self.snapshot()
@@ -252,7 +259,7 @@ def create_app(
             appearance = dict(preferences)
         return {"lang": language, "ui": strings(language), "translate": lambda text: translate_text(text, language),
                 "preferences": appearance, "themes": themes, "sound_styles": sound_styles,
-                "updater_version": UPDATER_VERSION}
+                "updater_version": UPDATER_VERSION, "conflict_texts": conflict_catalogue(language)}
 
     if not secret_path.exists():
         _atomic_write(secret_path, secrets.token_urlsafe(48))
@@ -277,7 +284,15 @@ def create_app(
     report_store = ReportStore(data_path / "reports.json")
     notifier = NotificationService(data_path / "notifications.json", report_store)
     report_store.on_event = notifier.enqueue
-    manager = JobManager(on_complete=report_store.record_job)
+
+    def job_completed(job: dict[str, Any]) -> None:
+        report_store.record_job(job)
+        results = job.get("results")
+        updated = isinstance(results, dict) and any(item.get("ok") for item in results.get("updates") or [])
+        if updated or (job["kind"] in {"compose_execute", "compose_schedule"} and job["status"] == "done"):
+            conflict_manager.updates_finished()
+
+    manager = JobManager(on_complete=job_completed)
     app.extensions["dcc_updater_reports"] = report_store
     app.extensions["dcc_updater_notifications"] = notifier
     schedule_store = ScheduleStore(data_path / "schedule.json")
@@ -353,6 +368,32 @@ def create_app(
     compose_manager = SafeComposeManager(data_path, get_service, report_store)
     app.extensions['dcc_updater_compose'] = compose_manager
     manager.mutation_guard = compose_manager.store.requires_intervention
+
+    def conflict_event(*, kind: str, status: str, code: str, params: dict[str, Any], notify: bool) -> None:
+        text = {language: conflict_message(code, language, params) for language in ("en", "pl")}
+        report_store.append(kind, status, message=text["pl"], text=text, notify=notify)
+
+    def trusted_projects() -> set[str]:
+        return {path.parent.name for path in compose_manager.trust_root.glob("*/approval.json")}
+
+    conflict_manager = ConflictManager(data_path, get_service, emit=conflict_event, trusted=trusted_projects,
+                                       close_clients=service_factory is None)
+    conflict_api = ConflictApi(conflict_manager)
+    app.extensions["dcc_updater_conflicts"] = conflict_manager
+    manager.recovery_guard = conflict_manager.needs_recovery
+
+    def update_containers(service: UpdateService, ids: list[str], progress: Callable[[str], None], *, automatic: bool = False) -> list[dict[str, Any]]:
+        """Diagnose first: recreating a container with a conflict would only stop it."""
+        blocks = conflict_manager.update_blocks(progress)
+        skipped = []
+        if blocks:
+            names = {str(item["id"]): item["name"] for item in service.inventory()}
+            for container_id in [value for value in ids if names.get(value) in blocks]:
+                conflict = blocks[names[container_id]]
+                text = {language: conflict_message("update_skipped", language, conflict) for language in ("en", "pl")}
+                skipped.append({"name": names[container_id], "ok": False, "result": text["pl"], "text": text})
+                ids = [value for value in ids if value != container_id]
+        return skipped + (service.update_selected(ids, progress, **({"automatic": True} if automatic else {})) if ids else [])
 
     def panel_handoff_pending(now: float | None = None) -> bool:
         if not report_store.panel_pending():
@@ -439,7 +480,7 @@ def create_app(
             return finish_startup({"updates": [], "containers": remember_scan(annotate_auto_update_state(scanned))})
 
         progress(f"Kolejka automatyczna: {len(queued)} kontenerów; aktualizacja po jednym kontenerze naraz.")
-        outcomes = service.update_selected([str(item["id"]) for item in queued], progress, automatic=True)
+        outcomes = update_containers(service, [str(item["id"]) for item in queued], progress, automatic=True)
         progress("Kolejka zakończona. Ponowne skanowanie kontenerów…")
         updated = remember_scan(annotate_auto_update_state(service.scan(progress)))
         return finish_startup({"updates": outcomes, "containers": updated})
@@ -557,7 +598,7 @@ def create_app(
                     elif item.get("update_available"):
                         selected.append(item["id"])
                 if selected:
-                    outcomes.extend(service.update_selected(selected, progress, automatic=True))
+                    outcomes.extend(update_containers(service, selected, progress, automatic=True))
                     scanned = remember_scan(annotate_auto_update_state(service.scan(progress)))
             failed = [item for item in outcomes if not item.get("ok")]
             message = "Harmonogram zakończony."
@@ -590,14 +631,23 @@ def create_app(
         started, _state = manager.start("schedule", work)
         return started
 
+    def conflict_tick(now: float | None = None) -> bool:
+        moment = time.time() if now is None else now
+        if (panel_handoff_pending(moment) or schedule_store.snapshot()["pending"] or schedule_store.due(manager.instance, moment)
+                or manager.snapshot()["status"] in {"queued", "running"}):
+            return False  # Repairs wait until updates are finished.
+        due = conflict_manager.next_job(moment)
+        return manager.start(*due)[0] if due else False
+
     app.extensions["dcc_updater_scheduler_tick"] = scheduler_tick
+    app.extensions["dcc_updater_conflict_tick"] = conflict_tick
     scheduler_stop = threading.Event()
     app.extensions["dcc_updater_scheduler_stop"] = scheduler_stop
 
     def schedule_loop() -> None:
         while not scheduler_stop.is_set():
             try:
-                scheduler_tick()
+                scheduler_tick() or conflict_tick()
             except Exception:
                 logging.getLogger(__name__).exception("Scheduled updater work could not be queued.")
             scheduler_stop.wait(5)
@@ -851,6 +901,28 @@ def create_app(
             return jsonify({'error':str(exc) if isinstance(exc,ValueError) else 'Nie udało się zapisać danych rejestru.'}),400
         return jsonify({**result,'message':'Dane rejestru zapisane. Ponów skan, aby sprawdzić dostęp.'})
 
+    def conflict_error(exc: ConflictError):
+        return jsonify({"error": conflict_message(exc.code, current_language(), exc.params), "code": exc.code, "params": exc.params}), 400
+
+    @app.get("/api/conflicts/<view>")
+    @app.get("/api/conflicts/<view>/<key>")
+    def conflicts_read(view, key=""):
+        try:
+            return jsonify(conflict_api.read(view, key))
+        except ConflictError as exc:
+            return conflict_error(exc)
+
+    @app.post("/api/conflicts/<action>")
+    def conflicts_act(action):
+        try:
+            result = conflict_api.act(action, request.get_json(silent=True))
+        except ConflictError as exc:
+            return conflict_error(exc)
+        if isinstance(result, dict):
+            return jsonify(result)
+        started, state = manager.start(*result)
+        return jsonify(state), (202 if started else 409)
+
     @app.post('/api/advanced/mount-plan')
     def mount_plan():
         payload = request.get_json(silent=True)
@@ -1099,7 +1171,7 @@ def create_app(
 
         def work(progress):
             service = get_service()
-            outcomes = service.update_selected(ids, progress)
+            outcomes = update_containers(service, ids, progress)
             progress("Ponowne sprawdzanie stanu kontenerów…")
             containers_after = remember_scan(annotate_auto_update_state(service.scan(progress)))
             return {"updates": outcomes, "containers": containers_after}
@@ -1171,6 +1243,10 @@ def create_app(
             session['sid'] = admin_sessions.issue(new_hash)
         return jsonify({"message": "Hasło zostało zmienione."})
 
+    if start_scheduler and conflict_manager.needs_recovery():
+        # Finish an interrupted repair before any update can start.
+        due = conflict_manager.next_job(time.time())
+        manager.start(*due)
     if startup_auto_updates or startup_self_update:
         app.extensions["dcc_updater_startup_thread"] = schedule_startup_auto_updates()
     if start_scheduler:

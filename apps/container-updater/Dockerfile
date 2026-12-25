@@ -64,6 +64,7 @@ COPY --from=compose /out/docker-compose /usr/local/bin/docker-compose
 COPY --from=compose /out/compose-notices/ /usr/local/share/doc/docker-compose/
 
 COPY VERSION updater.py web.py self_update.py image_identity.py i18n.py scheduler.py reports.py notifications.py registry_access.py compose_config.py compose_manager.py cinema_windows.py file_storage.py ./
+COPY conflicts ./conflicts
 COPY windows ./windows
 COPY templates ./templates
 COPY static ./static

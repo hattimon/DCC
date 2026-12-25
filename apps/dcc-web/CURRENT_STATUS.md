@@ -1,4 +1,6 @@
-# DCC Web 0.3.9
+# DCC Web 0.4.0
+
+DCC Web 0.4.0 adds Docker Health in Settings → Administration and security. It shares the conflict engine of DCC Container Updater 1.2.0 for detection, reviewed repair and rollback per profile, adds the read-only MCP tool `list_conflicts`, and refuses an image update while the container has an active conflict. Schedules and alerts stay in DCC Container Updater.
 
 DCC Web 0.3.9 adds safe one-click updates of external DCC Container Updater installations (including ARM64 hosts without local RepoDigests) with automatic WAL-verified SQLite/data backup and rollback, and relocates the Python runtime and application files outside `/opt`. The independent zrok sidecar remains an open security blocker.
 

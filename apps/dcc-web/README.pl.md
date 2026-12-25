@@ -1,4 +1,6 @@
-# DCC Web 0.3.9
+# DCC Web 0.4.0
+
+Wersja 0.4.0 dodaje **Stan Dockera** dla administratorów: wykrywa konflikty sieci, portów i Compose na hoście wybranego profilu oraz naprawia je z planem, kopią, kontrolą działania i wycofaniem. [Instrukcja](docs/docker-health.pl.md) · [Opis wydania](RELEASE_NOTES_0.4.0.md)
 
 Wersja 0.3.9 dodaje bezpieczną aktualizację zewnętrznych instalacji DCC Container Updater jednym kliknięciem z automatyczną kopią `/data` (z weryfikacją spójności SQLite/WAL) i wycofaniem oraz przenosi środowisko Pythona i pliki aplikacji poza `/opt`. Osobny sidecar zrok pozostaje objęty nierozwiązanym audytem bezpieczeństwa. [Opis wydania](RELEASE_NOTES_0.3.9.md)
 
@@ -48,7 +50,7 @@ Przy instalacji ze Sklepu DCC świeży kontener tworzy konto `admin` z silnym, l
 
 ### Instalacja na Windows, macOS lub Linux
 
-Pobierz [pakiet źródłowy DCC Web](https://github.com/hattimon/DCC/releases/download/dcc-web-v0.3.9/DCC-Web-0.3.9-source.zip), rozpakuj go i uruchom instalator z katalogu `DCC-Web-0.3.9`. Instalator wystawia panel na localhost i korzysta z lokalnego kontekstu Dockera.
+Pobierz [pakiet źródłowy DCC Web](https://github.com/hattimon/DCC/releases/download/dcc-web-v0.4.0/DCC-Web-0.4.0-source.zip), rozpakuj go i uruchom instalator z katalogu `DCC-Web-0.4.0`. Instalator wystawia panel na localhost i korzysta z lokalnego kontekstu Dockera.
 
 ```powershell
 py -3.12 apps/dcc-web/install.py
@@ -66,7 +68,7 @@ Dostęp do `/var/run/docker.sock` daje panelowi administracyjną kontrolę nad h
 
 [Instalacja](docs/installation.md) · [Bezpieczeństwo](docs/security.md) · [Profile](docs/configuration.md) · [Sklep](docs/catalogs.md) · [Funkcje i ograniczenia](docs/feature-matrix.md)
 
-Kod źródłowy w repozytorium [hattimon/DCC](https://github.com/hattimon/DCC/tree/dcc-web-v0.3.9/apps/dcc-web).
+Kod źródłowy w repozytorium [hattimon/DCC](https://github.com/hattimon/DCC/tree/dcc-web-v0.4.0/apps/dcc-web).
 
 
 ## Klucze SSH po imporcie profili

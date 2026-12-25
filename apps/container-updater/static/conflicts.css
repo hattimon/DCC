@@ -1,0 +1,37 @@
+/* Docker conflicts. Uses the palette of the page it is mounted in. */
+.cf{--cf-good:var(--green,var(--good));--cf-warn:var(--amber,var(--warn));--cf-bad:var(--bad,#ff9aa8);--cf-raised:var(--raised,var(--rail));font-size:13px;line-height:1.6}
+.cf h2{font-size:22px;margin:0 0 6px}.cf h3{font-size:15px;margin:22px 0 8px}.cf h4{font-size:13px;margin:16px 0 4px}
+.cf p{margin:0 0 8px;overflow-wrap:anywhere}.cf code,.cf-mono{font:12px/1.6 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+.cf-muted,.cf small{color:var(--muted);font-size:12px}
+.cf-head{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;margin:24px 0 20px}.cf-head>div:first-child{max-width:780px}
+.cf-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.cf-head .cf-actions{flex-shrink:0}
+.cf-counters{display:flex;flex-wrap:wrap;gap:16px 40px;margin:0 0 18px}.cf-counters div{display:flex;flex-direction:column}.cf-counters span{color:var(--muted);font-size:12px}
+.cf-counters strong{font-size:28px;line-height:1.2;font-weight:600;font-variant-numeric:tabular-nums}.cf-counters .alert strong{color:var(--cf-bad)}
+.cf-facts{display:grid;grid-template-columns:minmax(140px,220px) minmax(0,1fr);gap:4px 24px;margin:12px 0}.cf-facts dt{color:var(--muted);font-size:12px}.cf-facts dd{margin:0;overflow-wrap:anywhere}
+.cf-status{min-height:22px;color:var(--muted)}.cf-status.ok{color:var(--cf-good)}.cf-status.error{color:var(--cf-bad)}
+.cf-notice{border:1px solid var(--line);background:var(--cf-raised);border-radius:8px;padding:12px 14px;margin:10px 0!important}.cf-notice.error{border-color:var(--cf-bad)}.cf-notice.ok{border-color:var(--cf-good)}
+.cf-list{margin:6px 0;padding-left:20px}.cf-list li{overflow-wrap:anywhere}
+.cf-filters,.cf-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:16px 0;align-items:start}
+.cf-field{display:flex;flex-direction:column;gap:5px;min-width:0}.cf-field>span{color:var(--muted);font-size:12px}
+.cf input:not([type=checkbox]),.cf select,.cf textarea{width:100%;min-width:0;min-height:40px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--text);padding:8px 10px;font:inherit}
+.cf textarea{resize:vertical}.cf input:disabled,.cf select:disabled{opacity:.65}
+.cf label.cf-check,.cf-check{display:flex;flex-direction:row;gap:9px;align-items:flex-start}.cf-check input{margin-top:4px;flex:none}.cf-check small{display:block}
+.cf-toggles{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:flex-start;margin:12px 0}.cf-toggles .cf-field{width:170px}.cf-wide{grid-column:1/-1}
+.cf-items{border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden}.cf-empty{padding:28px 18px;margin:0!important;color:var(--muted);text-align:center}
+.cf-item{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 18px;align-items:center;padding:16px 18px;border-bottom:1px solid var(--line)}.cf-item:last-child{border-bottom:0}
+.cf-item-title{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}.cf-item p{margin:0}.cf-item>.cf-more{grid-column:1/-1}.cf-item .cf-more p{margin:8px 0}
+.cf-badges{display:flex;flex-wrap:wrap;gap:6px}.cf-badge{display:inline-block;border:1px solid var(--line);border-radius:6px;padding:2px 8px;font-size:12px;color:var(--muted);white-space:nowrap}
+.cf-badge.severity-critical,.cf-badge.severity-high,.cf-badge.risk-HIGH,.cf-badge.state-FAILED,.cf-badge.state-MANUAL_INTERVENTION{color:var(--cf-bad);border-color:currentColor}
+.cf-badge.severity-warning,.cf-badge.risk-MEDIUM,.cf-badge.state-ROLLED_BACK{color:var(--cf-warn);border-color:currentColor}.cf-badge.risk-LOW,.cf-badge.state-RESOLVED{color:var(--cf-good);border-color:currentColor}
+.cf-more{margin:10px 0}.cf-more>summary,.cf-service>summary{cursor:pointer;padding:6px 0}.cf>.cf-more{border-top:1px solid var(--line);padding-top:10px;margin-top:18px}.cf>.cf-more>summary{font-weight:600}
+.cf-changes{display:grid;gap:8px;margin:12px 0}.cf-change{display:grid;grid-template-columns:minmax(130px,1.1fr) minmax(0,1fr) auto minmax(0,1fr);gap:4px 12px;align-items:baseline}.cf-change code{white-space:pre-wrap}.cf-old{color:var(--muted)}.cf-new{color:var(--cf-good)}
+.cf-history-item{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;padding:14px 0;border-bottom:1px solid var(--line)}.cf-history-item>div{flex:1;min-width:0}
+.cf-dialog{width:min(560px,calc(100% - 28px));max-width:none;max-height:calc(100dvh - 40px);padding:0;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--text);overflow:hidden}.cf-dialog.wide{width:min(980px,calc(100% - 28px))}
+.cf-dialog[open]{display:flex;flex-direction:column}.cf-dialog-head,.cf-dialog-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 22px;flex:none}.cf-dialog-head h2{margin:0;font-size:18px;overflow-wrap:anywhere}
+.cf-dialog-head{border-bottom:1px solid var(--line)}.cf-dialog-foot{border-top:1px solid var(--line);justify-content:flex-end}.cf-dialog-body{padding:16px 22px;overflow:auto;flex:1;min-height:0}
+.cf-plan+.cf-plan{border-top:1px solid var(--line);margin-top:18px;padding-top:18px}.cf-plan-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center}.cf-plan-head h3{margin:0}
+.cf-diff{max-height:300px;overflow:auto;margin:8px 0;padding:12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;font:12px/1.6 ui-monospace,Consolas,monospace;white-space:pre}.cf-diff .add{color:var(--cf-good)}.cf-diff .del{color:var(--cf-bad)}
+.cf-rows{display:grid;gap:12px;margin:10px 0}.cf-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;align-items:end}.cf-row>small{grid-column:1/-1}
+.cf fieldset,.cf-service{border:1px solid var(--line);border-radius:9px;padding:12px 16px;margin:12px 0;min-width:0}.cf legend{padding:0 6px;font-weight:600}
+.cf-schedule{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:22px;margin-top:28px}.cf-schedule h3{margin-top:0}
+@media(max-width:760px){.cf-head{flex-direction:column}.cf-item{grid-template-columns:minmax(0,1fr)}.cf-change{grid-template-columns:minmax(0,1fr)}.cf-change>span{display:none}.cf-facts{grid-template-columns:1fr;gap:0}.cf-facts dd{margin-bottom:8px}.cf-history-item{flex-direction:column}.cf-schedule{padding:16px}.cf .cf-actions button{flex:1 1 auto}}

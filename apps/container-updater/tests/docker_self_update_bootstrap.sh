@@ -6,7 +6,7 @@ cd /qa/src
 image=ghcr.io/hattimon/dcc-container-updater
 local_registry=localhost:443
 
-for input in registry:3 "$image:1.1.9" "$image:1.1.10" "$image:1.1.11" caddy:2 ghcr.io/hattimon/dcc-web:0.3.8 ghcr.io/hattimon/dcc-web:0.3.9; do
+for input in registry:3 "$image:1.1.9" "$image:1.1.10" "$image:1.1.11" "$image:1.1.12" caddy:2 ghcr.io/hattimon/dcc-web:0.3.8 ghcr.io/hattimon/dcc-web:0.3.9; do
     docker image inspect "$input" >/dev/null
 done
 mkdir -p /qa/host-opt /qa/host-root
