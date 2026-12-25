@@ -56,8 +56,8 @@
       "homepage_url": "https://ollama.com/",
       "icon_text": "🧠",
       "upstream_repo": "ollama/ollama",
-      "latest_release": "v0.40.25",
-      "latest_release_url": "https://github.com/ollama/ollama/releases/tag/v0.40.25",
+      "latest_release": "v0.40.26",
+      "latest_release_url": "https://github.com/ollama/ollama/releases/tag/v0.40.26",
       "icon_url": "catalog/media/icons/ollama.png"
     },
     {
@@ -112,8 +112,8 @@
       "homepage_url": "https://www.stirlingpdf.com/",
       "icon_text": "🧰",
       "upstream_repo": "Stirling-Tools/Stirling-PDF",
-      "latest_release": "v3.6.2",
-      "latest_release_url": "https://github.com/Stirling-Tools/Stirling-PDF/releases/tag/v3.6.2",
+      "latest_release": "v3.6.3",
+      "latest_release_url": "https://github.com/Stirling-Tools/Stirling-PDF/releases/tag/v3.6.3",
       "icon_url": "catalog/media/icons/stirling-pdf.png"
     },
     {
@@ -2003,8 +2003,8 @@
       "security_exposure": "lan_only",
       "compose_required": false,
       "balena_verified": false,
-      "latest_release": "v5.0.0",
-      "latest_release_url": "https://github.com/nicolargo/glances/releases/tag/v5.0.0",
+      "latest_release": "v5.0.1",
+      "latest_release_url": "https://github.com/nicolargo/glances/releases/tag/v5.0.1",
       "icon_url": "catalog/media/icons/glances.png"
     },
     {
