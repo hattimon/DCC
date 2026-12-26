@@ -28,8 +28,8 @@
       "homepage_url": "https://www.agent-zero.ai/",
       "icon_text": "🤖",
       "upstream_repo": "agent0ai/agent-zero",
-      "latest_release": "v2.15",
-      "latest_release_url": "https://github.com/agent0ai/agent-zero/releases/tag/v2.15",
+      "latest_release": "v2.16",
+      "latest_release_url": "https://github.com/agent0ai/agent-zero/releases/tag/v2.16",
       "icon_url": "catalog/media/icons/agent-zero.png"
     },
     {
@@ -56,8 +56,8 @@
       "homepage_url": "https://ollama.com/",
       "icon_text": "🧠",
       "upstream_repo": "ollama/ollama",
-      "latest_release": "v0.40.16",
-      "latest_release_url": "https://github.com/ollama/ollama/releases/tag/v0.40.16",
+      "latest_release": "v0.40.26",
+      "latest_release_url": "https://github.com/ollama/ollama/releases/tag/v0.40.26",
       "icon_url": "catalog/media/icons/ollama.png"
     },
     {
@@ -84,8 +84,8 @@
       "homepage_url": "https://nocodb.com/",
       "icon_text": "⚙",
       "upstream_repo": "nocodb/nocodb",
-      "latest_release": "2026.10.1",
-      "latest_release_url": "https://github.com/nocodb/nocodb/releases/tag/2026.10.1",
+      "latest_release": "2026.12.0",
+      "latest_release_url": "https://github.com/nocodb/nocodb/releases/tag/2026.12.0",
       "icon_url": "catalog/media/icons/nocodb.png"
     },
     {
@@ -112,8 +112,8 @@
       "homepage_url": "https://www.stirlingpdf.com/",
       "icon_text": "🧰",
       "upstream_repo": "Stirling-Tools/Stirling-PDF",
-      "latest_release": "v3.3.0",
-      "latest_release_url": "https://github.com/Stirling-Tools/Stirling-PDF/releases/tag/v3.3.0",
+      "latest_release": "v3.6.3",
+      "latest_release_url": "https://github.com/Stirling-Tools/Stirling-PDF/releases/tag/v3.6.3",
       "icon_url": "catalog/media/icons/stirling-pdf.png"
     },
     {
@@ -174,8 +174,8 @@
       "homepage_url": "https://dozzle.dev/",
       "icon_text": "🛠",
       "upstream_repo": "amir20/dozzle",
-      "latest_release": "v11.4.3",
-      "latest_release_url": "https://github.com/amir20/dozzle/releases/tag/v11.4.3",
+      "latest_release": "v11.6.7",
+      "latest_release_url": "https://github.com/amir20/dozzle/releases/tag/v11.6.7",
       "icon_url": "catalog/media/icons/dozzle.png"
     },
     {
@@ -358,11 +358,11 @@
         "arm64"
       ],
       "icon_text": "RA",
-      "docs_url": "https://github.com/hattimon/DCC/tree/dcc-web-v0.3.4/apps/dcc-remote-access",
+      "docs_url": "https://github.com/hattimon/DCC/tree/dcc-web-v0.4.1/apps/dcc-remote-access",
       "upstream_repo": "hattimon/DCC",
       "release_tag_pattern": "dcc-web-v[0-9]+\\.[0-9]+\\.[0-9]+",
-      "latest_release": "dcc-web-v0.3.4",
-      "latest_release_url": "https://github.com/hattimon/DCC/releases/tag/dcc-web-v0.3.4"
+      "latest_release": "dcc-web-v0.4.1",
+      "latest_release_url": "https://github.com/hattimon/DCC/releases/tag/dcc-web-v0.4.1"
     },
     {
       "name": "Beszel Hub",
@@ -416,8 +416,8 @@
       "homepage_url": "https://changedetection.io/",
       "icon_text": "📊",
       "upstream_repo": "dgtlmoon/changedetection.io",
-      "latest_release": "0.70.3",
-      "latest_release_url": "https://github.com/dgtlmoon/changedetection.io/releases/tag/0.70.3",
+      "latest_release": "0.71.5",
+      "latest_release_url": "https://github.com/dgtlmoon/changedetection.io/releases/tag/0.71.5",
       "icon_url": "catalog/media/icons/changedetection-io.png"
     },
     {
@@ -534,8 +534,8 @@
       "homepage_url": "https://nodejs.org/",
       "icon_text": "💻",
       "upstream_repo": "nodejs/node",
-      "latest_release": "v27.0.0-alpha.0.1.1",
-      "latest_release_url": "https://github.com/nodejs/node/releases/tag/v27.0.0-alpha.0.1.1",
+      "latest_release": "v27.0.0-alpha.0.5.0",
+      "latest_release_url": "https://github.com/nodejs/node/releases/tag/v27.0.0-alpha.0.5.0",
       "icon_url": "catalog/media/icons/nodejs.png"
     },
     {
@@ -816,8 +816,8 @@
       "homepage_url": "https://openwebui.com/",
       "icon_text": "💬",
       "upstream_repo": "open-webui/open-webui",
-      "latest_release": "v0.13.3",
-      "latest_release_url": "https://github.com/open-webui/open-webui/releases/tag/v0.13.3",
+      "latest_release": "v0.14.3",
+      "latest_release_url": "https://github.com/open-webui/open-webui/releases/tag/v0.14.3",
       "icon_url": "catalog/media/icons/open-webui.png"
     },
     {
@@ -892,8 +892,8 @@
       "homepage_url": "https://www.portainer.io/",
       "icon_text": "🛠",
       "upstream_repo": "portainer/portainer",
-      "latest_release": "2.45.3",
-      "latest_release_url": "https://github.com/portainer/portainer/releases/tag/2.45.3",
+      "latest_release": "2.45.6",
+      "latest_release_url": "https://github.com/portainer/portainer/releases/tag/2.45.6",
       "icon_url": "catalog/media/icons/portainer-ce.png"
     },
     {
@@ -1103,8 +1103,8 @@
       "homepage_url": "https://about.gitea.com/",
       "icon_text": "🛠",
       "upstream_repo": "go-gitea/gitea",
-      "latest_release": "v28.4.0",
-      "latest_release_url": "https://github.com/go-gitea/gitea/releases/tag/v28.4.0",
+      "latest_release": "v28.5.0",
+      "latest_release_url": "https://github.com/go-gitea/gitea/releases/tag/v28.5.0",
       "icon_url": "catalog/media/icons/gitea.png"
     },
     {
@@ -1155,8 +1155,8 @@
       "homepage_url": "https://uptime.kuma.pet/",
       "icon_text": "📊",
       "upstream_repo": "louislam/uptime-kuma",
-      "latest_release": "2.5.11",
-      "latest_release_url": "https://github.com/louislam/uptime-kuma/releases/tag/2.5.11",
+      "latest_release": "2.5.13",
+      "latest_release_url": "https://github.com/louislam/uptime-kuma/releases/tag/2.5.13",
       "icon_url": "catalog/media/icons/uptime-kuma.png"
     },
     {
@@ -1236,8 +1236,8 @@
       ],
       "icon_url": "catalog/media/icons/pi-hole.png",
       "upstream_repo": "pi-hole/docker-pi-hole",
-      "latest_release": "2026.11.0",
-      "latest_release_url": "https://github.com/pi-hole/docker-pi-hole/releases/tag/2026.11.0"
+      "latest_release": "2026.12.0",
+      "latest_release_url": "https://github.com/pi-hole/docker-pi-hole/releases/tag/2026.12.0"
     },
     {
       "name": "Home Assistant",
@@ -1398,8 +1398,8 @@
       "homepage_url": "https://sftpgo.com/",
       "icon_text": "🧰",
       "upstream_repo": "drakkan/sftpgo",
-      "latest_release": "v2.7.6",
-      "latest_release_url": "https://github.com/drakkan/sftpgo/releases/tag/v2.7.6",
+      "latest_release": "v2.8.0",
+      "latest_release_url": "https://github.com/drakkan/sftpgo/releases/tag/v2.8.0",
       "icon_url": "catalog/media/icons/sftpgo-community.png"
     },
     {
@@ -1462,8 +1462,8 @@
       "homepage_url": "https://filebrowserquantum.com/",
       "icon_text": "📁",
       "upstream_repo": "gtsteffaniak/filebrowser",
-      "latest_release": "v2.1.0-stable",
-      "latest_release_url": "https://github.com/gtsteffaniak/filebrowser/releases/tag/v2.1.0-stable",
+      "latest_release": "v2.1.1-stable",
+      "latest_release_url": "https://github.com/gtsteffaniak/filebrowser/releases/tag/v2.1.1-stable",
       "ram_min_mb": 512,
       "storage_type": "volume",
       "security_exposure": "lan_only"
@@ -1503,8 +1503,8 @@
       "homepage_url": "https://ntfy.sh/",
       "icon_text": "🔔",
       "upstream_repo": "binwiederhier/ntfy",
-      "latest_release": "v2.38.1",
-      "latest_release_url": "https://github.com/binwiederhier/ntfy/releases/tag/v2.38.1",
+      "latest_release": "v2.39.0",
+      "latest_release_url": "https://github.com/binwiederhier/ntfy/releases/tag/v2.39.0",
       "icon_url": "catalog/media/icons/ntfy.png"
     },
     {
@@ -1541,8 +1541,8 @@
       "homepage_url": "https://gotify.net/",
       "icon_text": "🔔",
       "upstream_repo": "gotify/server",
-      "latest_release": "v3.1.1",
-      "latest_release_url": "https://github.com/gotify/server/releases/tag/v3.1.1",
+      "latest_release": "v3.2.0",
+      "latest_release_url": "https://github.com/gotify/server/releases/tag/v3.2.0",
       "icon_url": "catalog/media/icons/gotify.png"
     },
     {
@@ -1580,8 +1580,8 @@
       "homepage_url": "https://github.com/dani-garcia/vaultwarden",
       "icon_text": "🔐",
       "upstream_repo": "dani-garcia/vaultwarden",
-      "latest_release": "1.37.5",
-      "latest_release_url": "https://github.com/dani-garcia/vaultwarden/releases/tag/1.37.5",
+      "latest_release": "1.38.0",
+      "latest_release_url": "https://github.com/dani-garcia/vaultwarden/releases/tag/1.38.0",
       "icon_url": "catalog/media/icons/vaultwarden.png"
     },
     {
@@ -1614,8 +1614,8 @@
       "homepage_url": "https://usememos.com/",
       "icon_text": "✍",
       "upstream_repo": "usememos/memos",
-      "latest_release": "26.11.1",
-      "latest_release_url": "https://github.com/usememos/memos/releases/tag/26.11.1",
+      "latest_release": "26.11.3",
+      "latest_release_url": "https://github.com/usememos/memos/releases/tag/26.11.3",
       "icon_url": "catalog/media/icons/memos.png"
     },
     {
@@ -1642,8 +1642,8 @@
       "homepage_url": "https://vikunja.io/",
       "icon_text": "✅",
       "upstream_repo": "go-vikunja/vikunja",
-      "latest_release": "v2.8.0",
-      "latest_release_url": "https://github.com/go-vikunja/vikunja/releases/tag/v2.8.0",
+      "latest_release": "v2.9.1",
+      "latest_release_url": "https://github.com/go-vikunja/vikunja/releases/tag/v2.9.1",
       "icon_url": "catalog/media/icons/vikunja.png"
     },
     {
@@ -1698,8 +1698,8 @@
       "homepage_url": "https://actualbudget.org/",
       "icon_text": "💰",
       "upstream_repo": "actualbudget/actual",
-      "latest_release": "v26.11.0",
-      "latest_release_url": "https://github.com/actualbudget/actual/releases/tag/v26.11.0",
+      "latest_release": "v26.12.0",
+      "latest_release_url": "https://github.com/actualbudget/actual/releases/tag/v26.12.0",
       "icon_url": "catalog/media/icons/actual-budget.png"
     },
     {
@@ -1726,8 +1726,8 @@
       "homepage_url": "https://gchq.github.io/CyberChef/",
       "icon_text": "🔐",
       "upstream_repo": "gchq/CyberChef",
-      "latest_release": "v11.5.0",
-      "latest_release_url": "https://github.com/gchq/CyberChef/releases/tag/v11.5.0",
+      "latest_release": "v11.7.0",
+      "latest_release_url": "https://github.com/gchq/CyberChef/releases/tag/v11.7.0",
       "icon_url": "catalog/media/icons/cyberchef.png"
     },
     {
@@ -1793,8 +1793,8 @@
       "homepage_url": "https://adguard.com/adguard-home/overview.html",
       "icon_text": "🌐",
       "upstream_repo": "AdguardTeam/AdGuardHome",
-      "latest_release": "v0.107.80",
-      "latest_release_url": "https://github.com/AdguardTeam/AdGuardHome/releases/tag/v0.107.80",
+      "latest_release": "v1.0.3",
+      "latest_release_url": "https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.3",
       "icon_url": "catalog/media/icons/adguard-home.png"
     },
     {
@@ -1834,8 +1834,8 @@
       "security_exposure": "lan_only",
       "compose_required": false,
       "balena_verified": false,
-      "latest_release": "v1.20.2",
-      "latest_release_url": "https://github.com/qdrant/qdrant/releases/tag/v1.20.2",
+      "latest_release": "v1.21.0",
+      "latest_release_url": "https://github.com/qdrant/qdrant/releases/tag/v1.21.0",
       "icon_url": "catalog/media/icons/qdrant.png"
     },
     {
@@ -1878,8 +1878,8 @@
       "security_exposure": "lan_only",
       "compose_required": false,
       "balena_verified": false,
-      "latest_release": "v1.19.0",
-      "latest_release_url": "https://github.com/Mintplex-Labs/anything-llm/releases/tag/v1.19.0",
+      "latest_release": "v1.21.0",
+      "latest_release_url": "https://github.com/Mintplex-Labs/anything-llm/releases/tag/v1.21.0",
       "icon_url": "catalog/media/icons/anythingllm.png"
     },
     {
@@ -1922,8 +1922,8 @@
       "security_exposure": "lan_only",
       "compose_required": false,
       "balena_verified": false,
-      "latest_release": "v2.4.1.0_stable_2026-10-29",
-      "latest_release_url": "https://github.com/duplicati/duplicati/releases/tag/v2.4.1.0_stable_2026-10-29",
+      "latest_release": "v2.4.1.2_stable_2026-11-30",
+      "latest_release_url": "https://github.com/duplicati/duplicati/releases/tag/v2.4.1.2_stable_2026-11-30",
       "icon_url": "catalog/media/icons/duplicati.png"
     },
     {
@@ -2003,8 +2003,8 @@
       "security_exposure": "lan_only",
       "compose_required": false,
       "balena_verified": false,
-      "latest_release": "v4.5.9",
-      "latest_release_url": "https://github.com/nicolargo/glances/releases/tag/v4.5.9",
+      "latest_release": "v5.0.1",
+      "latest_release_url": "https://github.com/nicolargo/glances/releases/tag/v5.0.1",
       "icon_url": "catalog/media/icons/glances.png"
     },
     {
@@ -2049,8 +2049,8 @@
       "security_exposure": "lan_only",
       "compose_required": false,
       "balena_verified": false,
-      "latest_release": "v1.156.0",
-      "latest_release_url": "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/tag/v1.156.0",
+      "latest_release": "v1.159.0",
+      "latest_release_url": "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/tag/v1.159.0",
       "icon_url": "catalog/media/icons/victoriametrics.png"
     },
     {
@@ -2090,8 +2090,8 @@
       "security_exposure": "reverse_proxy_required",
       "compose_required": false,
       "balena_verified": false,
-      "latest_release": "v2.37.2",
-      "latest_release_url": "https://github.com/advplyr/audiobookshelf/releases/tag/v2.37.2",
+      "latest_release": "v3.0.1",
+      "latest_release_url": "https://github.com/audiobookshelf/audiobookshelf/releases/tag/v3.0.1",
       "icon_url": "catalog/media/icons/audiobookshelf.png"
     },
     {
@@ -2184,8 +2184,8 @@
         "Open http://<host-address>:8888 and configure the router SSH connection.",
         "Back up the router and review the documented firmware compatibility before applying managed routing changes."
       ],
-      "latest_release": "v1.0.0",
-      "latest_release_url": "https://github.com/hattimon/SmartWAN-Manager/releases/tag/v1.0.0"
+      "latest_release": "v1.1.0",
+      "latest_release_url": "https://github.com/hattimon/SmartWAN-Manager/releases/tag/v1.1.0"
     },
     {
       "name": "Cinema Hub",
@@ -2287,7 +2287,10 @@
       "post_install_hints_en": [
         "Read initial_credentials from the container logs in DCC and change the password after signing in.",
         "Open the selected port on localhost or the host's private IP address. Connect X and AI in Integrations."
-      ]
+      ],
+      "upstream_repo": "hattimon/x-cleaner-ai",
+      "latest_release": "v0.2.2",
+      "latest_release_url": "https://github.com/hattimon/x-cleaner-ai/releases/tag/v0.2.2"
     },
     {
       "name": "DCC Kiri Manager",
