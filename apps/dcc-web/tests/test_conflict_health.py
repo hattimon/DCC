@@ -159,6 +159,14 @@ class ConflictHealthTests(unittest.TestCase):
         self.assertFalse(manager.needs_recovery())
         self.assertEqual(manager.history()["operations"][0]["state"], "ROLLED_BACK")
 
+    def test_an_unreachable_docker_host_is_explained(self):
+        def broken(_profile):
+            raise OSError("private detail")
+        self.health.updater_service = broken
+        with self.assertLogs("conflict_health", "WARNING"):
+            result = self.job(self.post("conflicts/scan", {"profile": "far"}))
+        self.assertEqual(result, {"error_code": "host_unavailable", "error_params": {"detail": "OSError"}})
+
     def test_mcp_tool_reads_the_last_scan_only(self):
         self.conflict()
         self.engine.log.clear()

@@ -42,7 +42,11 @@ class ConflictHealth:
         profile = self.state.profile(profile_id, private=True)
         if profile["kind"] not in KINDS:
             raise ValueError("Conflict detection requires a local, TLS, SSH or localhost tunnel profile")
-        service = self.updater_service(profile)[0]
+        try:
+            service = self.updater_service(profile)[0]
+        except Exception as error:
+            LOG.warning("Docker of profile %s is unavailable (%s).", profile_id, type(error).__name__, exc_info=True)
+            raise _engine().ConflictError("host_unavailable", detail=type(error).__name__) from error
         # Project files belong to this machine. A path reported by a remote engine
         # must never be matched with a local folder of the same name.
         own = str(Path(self.state.directory).resolve() / "compose")

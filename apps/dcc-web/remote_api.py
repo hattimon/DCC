@@ -41,6 +41,9 @@ class VerifiedProfileAdapter(SSHHTTPAdapter):
         self.ssh_params=connection_options(p)
 
     def get_connection(self,url,proxies=None):
+        # One pool for the host instead of the SDK's pool per URL. Each pooled
+        # connection holds an SSH session and sshd allows only ten by default.
+        url='ssh://profile'
         with self.pools.lock:
             pool=self.pools.get(url)
             if pool:return pool
@@ -55,7 +58,8 @@ class VerifiedProfileAdapter(SSHHTTPAdapter):
 def ssh_docker_client(profile):
     # An explicit initial version avoids contacting the placeholder HTTP address.
     # Server negotiation occurs only after installing the verified SSH adapter.
-    client=docker.DockerClient(base_url='http://127.0.0.1',version='1.44',timeout=30)
+    # The SDK rejects an address without a port, even though nothing connects to it.
+    client=docker.DockerClient(base_url='http://127.0.0.1:2375',version='1.44',timeout=30)
     try:
         adapter=VerifiedProfileAdapter(profile)
         api=client.api

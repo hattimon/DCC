@@ -1,6 +1,6 @@
 # Alpine runtime packages
 
-Updater 1.2.0 uses the official Python 3.12.16 image on Alpine Linux 3.24.
+Updater 1.2.1 uses the official Python 3.12.16 image on Alpine Linux 3.24.
 The image uses musl. This removes glibc from the shipped runtime and addresses
 the Grype findings CVE-2026-136270, CVE-2026-146837 and CVE-2026-146838.
 

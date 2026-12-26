@@ -2,7 +2,7 @@
 
 A separate DCC catalog app that scans a Docker host and updates only the containers selected in its web panel. It does not require a new DCC desktop release after the catalog entry and image have been published.
 
-Version 1.2.0 adds **Docker Health**: detection, reviewed repair and scheduled repair of network, port and Compose conflicts. [Guide](DOCKER_HEALTH.md) · [Instrukcja](DOCKER_HEALTH.pl.md)
+Version 1.2.1 removes false alarms about the default `bridge` network and lists stopped containers separately. Version 1.2.0 added **Docker Health**: detection, reviewed repair and scheduled repair of network, port and Compose conflicts. [Guide](DOCKER_HEALTH.md) · [Instrukcja](DOCKER_HEALTH.pl.md)
 
 Version 1.1.12 verifies a SQLite backup and checks available space before updating DCC Web. For an official Web container with its own local /data volume, a failed replacement can restore the verified database and files before the original image restarts. See the [changelog](CHANGELOG.md) for the English and Polish release notes.
 

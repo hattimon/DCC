@@ -1,3 +1,13 @@
+# DCC Container Updater 1.2.1
+
+**Docker Health** no longer reports the default `bridge` network as missing. Docker gives it a new ID on every start, so each stopped container caused a false alarm. Existing false entries close with the next scan.
+
+**Stan Dockera** nie zgłasza już braku domyślnej sieci `bridge`. Docker nadaje jej nowy identyfikator przy każdym uruchomieniu, więc każdy zatrzymany kontener wywoływał fałszywy alarm. Dotychczasowe błędne wpisy zamkną się przy najbliższym skanie.
+
+Entries that concern only stopped containers, such as old copies and backups, have their own counter and a collapsed list. "Active conflicts" now counts only problems that matter now. For a removed network, the advice now says to recreate the container.
+
+Pozycje dotyczące tylko zatrzymanych kontenerów, np. starych kopii, mają osobny licznik i zwiniętą listę. „Aktywne konflikty” obejmują teraz tylko bieżące problemy. Przy usuniętej sieci porada zaleca odtworzenie kontenera.
+
 # DCC Container Updater 1.2.0
 
 The new **Docker Health** tab finds Docker networks that overlap a LAN, VPN or each other, taken TCP/UDP ports, duplicate static addresses and Compose problems. Automatic and manual repair show a plan with differences and risk, save a verified backup, recreate only the affected services, check their health and roll back a failed or interrupted change. Your Compose files are not edited; DCC writes a separate override that later updates keep.

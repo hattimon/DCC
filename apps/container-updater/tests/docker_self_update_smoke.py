@@ -320,7 +320,7 @@ def main():
     retag(REPOSITORY, "latest", good, "in-panel-upgrade")
     client.images.pull(good_ref)
 
-    for source_version in ("1.1.9", "1.1.11", "1.1.12"):
+    for source_version in ("1.1.9", "1.1.11", "1.1.12", "1.2.0"):
         data = f"dcc-qa-{source_version.replace('.', '')}-{suffix}"
         first = start_panel(client, f"{IMAGE}:{source_version}", data, readonly_opt=True)
         expect_version(first, source_version)

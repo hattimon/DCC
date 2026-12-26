@@ -1,4 +1,6 @@
-# DCC Web 0.4.0
+# DCC Web 0.4.1
+
+Wersja 0.4.1 naprawia Stan Dockera, sprawdzanie i wykonywanie aktualizacji kontenerów w profilach SSH i Balena oraz usuwa fałszywe alarmy o domyślnej sieci `bridge`. [Opis wydania](RELEASE_NOTES_0.4.1.md)
 
 Wersja 0.4.0 dodaje **Stan Dockera** dla administratorów: wykrywa konflikty sieci, portów i Compose na hoście wybranego profilu oraz naprawia je z planem, kopią, kontrolą działania i wycofaniem. [Instrukcja](docs/docker-health.pl.md) · [Opis wydania](RELEASE_NOTES_0.4.0.md)
 
@@ -50,7 +52,7 @@ Przy instalacji ze Sklepu DCC świeży kontener tworzy konto `admin` z silnym, l
 
 ### Instalacja na Windows, macOS lub Linux
 
-Pobierz [pakiet źródłowy DCC Web](https://github.com/hattimon/DCC/releases/download/dcc-web-v0.4.0/DCC-Web-0.4.0-source.zip), rozpakuj go i uruchom instalator z katalogu `DCC-Web-0.4.0`. Instalator wystawia panel na localhost i korzysta z lokalnego kontekstu Dockera.
+Pobierz [pakiet źródłowy DCC Web](https://github.com/hattimon/DCC/releases/download/dcc-web-v0.4.1/DCC-Web-0.4.1-source.zip), rozpakuj go i uruchom instalator z katalogu `DCC-Web-0.4.0`. Instalator wystawia panel na localhost i korzysta z lokalnego kontekstu Dockera.
 
 ```powershell
 py -3.12 apps/dcc-web/install.py
@@ -68,7 +70,7 @@ Dostęp do `/var/run/docker.sock` daje panelowi administracyjną kontrolę nad h
 
 [Instalacja](docs/installation.md) · [Bezpieczeństwo](docs/security.md) · [Profile](docs/configuration.md) · [Sklep](docs/catalogs.md) · [Funkcje i ograniczenia](docs/feature-matrix.md)
 
-Kod źródłowy w repozytorium [hattimon/DCC](https://github.com/hattimon/DCC/tree/dcc-web-v0.4.0/apps/dcc-web).
+Kod źródłowy w repozytorium [hattimon/DCC](https://github.com/hattimon/DCC/tree/dcc-web-v0.4.1/apps/dcc-web).
 
 
 ## Klucze SSH po imporcie profili

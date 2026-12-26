@@ -128,9 +128,10 @@ class ConflictManager:
 
     def counters(self) -> dict[str, int]:
         items = self.store.conflicts()
-        active = [item for item in items if item["status"] in ACTIVE]
+        found = [item for item in items if item["status"] in ACTIVE]
+        active = [item for item in found if not item["latent"]]
         return {"total": len(active), "critical": sum(item["severity"] == "critical" for item in active),
-                "auto": sum(bool(item.get("auto")) and not item["latent"] for item in active),
+                "auto": sum(bool(item.get("auto")) for item in active), "stopped": len(found) - len(active),
                 "ignored": sum(item["status"] == "IGNORED" for item in items)}
 
     def overview(self) -> dict[str, Any]:
@@ -555,6 +556,8 @@ def advice(snapshot: dict[str, Any], conflict: dict[str, Any]) -> str:
     """Why DCC cannot repair this by itself, or what a person should check."""
     if conflict["subject"] == "daemon":
         return "advice_daemon"
+    if conflict["type"] == "missing_network" and conflict["container"]:
+        return "advice_network_removed"  # Docker looks for the old network ID, so a new network is not enough.
     project = snapshot["projects"].get(conflict["project"]) if conflict["project"] else None
     if conflict["project"] and (project is None or project["state"] == "unreachable"):
         return "advice_unreachable"
