@@ -1,4 +1,6 @@
-# DCC Web 0.4.0
+# DCC Web 0.4.1
+
+DCC Web 0.4.1 repairs the Docker SDK connection of SSH and Balena profiles, which Docker Health, update checks, container updates and configuration changes use. The connection now stays within the default session limit of sshd. The conflict engine matches DCC Container Updater 1.2.1.
 
 DCC Web 0.4.0 adds Docker Health in Settings → Administration and security. It shares the conflict engine of DCC Container Updater 1.2.0 for detection, reviewed repair and rollback per profile, adds the read-only MCP tool `list_conflicts`, and refuses an image update while the container has an active conflict. Schedules and alerts stay in DCC Container Updater.
 

@@ -15,7 +15,7 @@
 | Wrong gateway or IP range | Manual form |
 | Duplicate container name, missing external network or volume, missing bind folder, missing variable, invalid Compose file | Explanation only |
 
-A container using its own port, services sharing one project network, and macvlan or ipvlan networks on the LAN are not conflicts. A stopped container that would collide only after starting is shown as information, without an alert.
+A container using its own port, services sharing one project network, and macvlan or ipvlan networks on the LAN are not conflicts. A stopped container that would collide only after starting is listed separately under **Stopped containers**, without an alert. Old copies and backups can stay as they are.
 
 DCC reads host interfaces, routes and listening ports with a short read-only container that uses the local DCC image and host networking. It has no privileges and no mounts.
 

@@ -29,7 +29,7 @@ export function mountConflicts({root, scheduleRoot = null, host, texts, language
   };
   const say = item => t(item.code, item.params);
   const date = stamp => stamp ? new Intl.DateTimeFormat(language, {dateStyle: 'medium', timeStyle: 'short'}).format(new Date(stamp * 1000)) : '';
-  const state = {data: null, filters: {text: '', type: '', status: 'active', severity: '', host: ''}, open: new Set(), busy: false};
+  const state = {data: null, filters: {text: '', type: '', status: 'active', severity: '', host: ''}, open: new Set(), stopped: false, busy: false};
   const allowed = {repair: true, configure: true, ...host.permissions};
   const buttons = new Set();
 
@@ -293,10 +293,15 @@ export function mountConflicts({root, scheduleRoot = null, host, texts, language
       && (!f.type || item.type === f.type) && (!f.severity || item.severity === f.severity) && (!f.host || item.host === f.host)
       && (f.status === '' || (f.status === 'active' ? !['IGNORED', 'RESOLVED'].includes(item.status) : item.status === f.status)));
   }
-  const results = el('div', {class: 'cf-items'});
+  const results = el('div', {class: 'cf-items'}), dormant = el('div', {class: 'cf-dormant'});
   function renderList() {
-    const items = filtered(), any = state.data.conflicts.some(item => !['IGNORED', 'RESOLVED'].includes(item.status));
-    results.replaceChildren(...(items.length ? items.map(row) : [el('p', {class: 'cf-empty'}, t(!state.data.last_scan ? 'not_scanned' : any || state.filters.status !== 'active' ? 'empty' : 'empty_all'))]));
+    // What only a stopped container would run into is kept apart from real, current conflicts.
+    const split = state.filters.status === 'active', apart = item => split && item.latent;
+    const found = filtered(), items = found.filter(item => !apart(item)), stopped = found.filter(apart);
+    const any = state.data.conflicts.some(item => !item.latent && !['IGNORED', 'RESOLVED'].includes(item.status));
+    results.replaceChildren(...(items.length ? items.map(row) : [el('p', {class: 'cf-empty'}, t(!state.data.last_scan ? 'not_scanned' : any || !split ? 'empty' : 'empty_all'))]));
+    dormant.replaceChildren(...(stopped.length ? [el('details', {class: 'cf-more', open: state.stopped, ontoggle: event => { state.stopped = event.target.open; }},
+      el('summary', {}, t('stopped_title', {value: stopped.length})), el('p', {class: 'cf-muted'}, t('stopped_hint')), el('div', {class: 'cf-items'}, stopped.map(row)))] : []));
   }
   function filters() {
     const conflicts = state.data.conflicts, unique = key => [...new Set(conflicts.map(item => item[key]).filter(Boolean))].sort();
@@ -344,14 +349,14 @@ export function mountConflicts({root, scheduleRoot = null, host, texts, language
       el('header', {class: 'cf-head'}, el('div', {}, el('h2', {}, `${t('health')}: ${t('title')}`), el('p', {class: 'cf-muted'}, t('intro'))),
         el('div', {class: 'cf-actions'}, allowed.repair ? button('repair_safe', async () => confirmDialog(t('repair_safe_question'), t('repair_safe_detail'), 'repair_safe', async () => { const result = await act('safe', {confirm: true}, {confirmed: true, target: 'low-risk'}); await refresh(); report(result); }), {disabled: !counters.auto}) : null,
           button('scan_now', async () => { await act('scan'); await refresh(); show(t('scan_done'), 'ok'); }, {kind: 'primary'}))),
-      el('div', {class: 'cf-counters'}, stat('count_total', counters.total), stat('count_critical', counters.critical, counters.critical ? 'alert' : ''), stat('count_auto', counters.auto), stat('count_ignored', counters.ignored)),
+      el('div', {class: 'cf-counters'}, stat('count_total', counters.total), stat('count_critical', counters.critical, counters.critical ? 'alert' : ''), stat('count_auto', counters.auto), stat('count_ignored', counters.ignored), stat('count_stopped', counters.stopped)),
       facts([['auto_detection', t(settings.detection ? 'on' : 'off')], ['auto_repair', state.data.scheduling ? t('mode_' + settings.automation.mode) : ''], ['last_scan', scan ? date(scan.at) : t('never')], ['next_scan', state.data.scheduling ? date(state.data.next_scan) || t('none') : ''],
         ['last_repair', state.data.last_repair ? `${date(state.data.last_repair.updated)} · ${state.data.last_repair.target[1]} · ${t('state_' + state.data.last_repair.state)}` : t('never')], ['next_repair', state.data.scheduling ? date(state.data.next_repair) || t('none') : '']]),
       status,
       ...intervention.map(item => el('div', {class: 'cf-notice error', role: 'alert'}, el('p', {}, t('intervention', {name: item.target[1]}), ' ', item.rollback_error ? say(item.rollback_error) : ''),
         allowed.repair ? el('div', {class: 'cf-actions'}, button('rollback', async () => rollback(item)), button('intervention_close', async () => { state.data = await act('close', {operation: item.id}); render(); })) : null)),
       ...[hostNotice(scan), allowed.repair ? null : notice(t('forbidden'))].filter(Boolean),
-      filters(), results, ...[history(), coverage(scan), settingsForm()].filter(Boolean));
+      filters(), results, dormant, ...[history(), coverage(scan), settingsForm()].filter(Boolean));
     renderList();
   }
 

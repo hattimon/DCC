@@ -15,7 +15,7 @@
 | Błędna brama lub zakres adresów | Formularz ręczny |
 | Zdublowana nazwa kontenera, brak sieci lub wolumenu zewnętrznego, brak katalogu, brak zmiennej, błędny plik Compose | Tylko wyjaśnienie |
 
-Własny port kontenera, usługi we wspólnej sieci projektu oraz sieci macvlan i ipvlan w LAN nie są konfliktami. Zatrzymany kontener, który kolidowałby dopiero po uruchomieniu, jest pokazany jako informacja, bez powiadomienia.
+Własny port kontenera, usługi we wspólnej sieci projektu oraz sieci macvlan i ipvlan w LAN nie są konfliktami. Zatrzymany kontener, który kolidowałby dopiero po uruchomieniu, jest pokazany osobno w sekcji **Zatrzymane kontenery**, bez powiadomienia. Stare kopie możesz zostawić bez zmian.
 
 DCC odczytuje interfejsy, trasy i nasłuchujące porty hosta krótkim kontenerem tylko do odczytu, z lokalnego obrazu DCC i w sieci hosta. Nie ma on uprawnień ani montowań.
 

@@ -200,6 +200,34 @@ class DetectionTests(Case):
         self.assertLessEqual({"ipam", "container_name", "missing_network", "missing_volume", "missing_path"}, types)
         self.assertTrue(folder.exists())
 
+    def test_default_bridge_of_a_stopped_container_is_not_missing(self):
+        """Docker gives its default bridge a new ID on every start and finds it by name."""
+        old = lambda: {"NetworkID": "f" * 64, "IPAddress": "", "Aliases": [], "IPAMConfig": None}
+        self.engine.add("job", running=False, networks={"bridge": old()})
+        self.engine.add("failed", running=False, error="other reason", networks={"bridge": old()})
+        self.assertEqual(self.scan(), [])
+        self.engine.add("copy", running=False, networks={"removed_default": old()}, mode="removed_default")
+        self.assertEqual((self.only()["type"], self.only()["resource"], self.only()["latent"]), ("missing_network", "removed_default", True))
+        self.assertEqual(self.only()["advice"], "advice_network_removed")
+
+    def test_false_alarms_of_version_1_2_0_disappear_with_the_next_scan(self):
+        self.engine.add("job", running=False, networks={"bridge": {"NetworkID": "f" * 64, "IPAddress": "", "Aliases": [], "IPAMConfig": None}})
+        with mock.patch("conflicts.detection.BUILT_IN", set()):
+            self.assertEqual(self.only()["resource"], "bridge")
+        self.assertEqual((self.scan(), self.manager.store.conflicts()[0]["status"]), ([], "RESOLVED"))
+        self.assertEqual(self.events, [])
+
+    def test_stopped_containers_are_counted_apart_from_active_conflicts(self):
+        self.engine.add("live", ports=binding(8910))
+        self.engine.add("old-copy", ports=binding(8910), running=False)
+        self.assertTrue(self.only()["latent"])
+        counters = self.manager.overview()["counters"]
+        self.assertEqual((counters["total"], counters["critical"], counters["auto"], counters["stopped"]), (0, 0, 0, 1))
+        self.engine.add("wanted", ports=binding(8910), running=False, error="port is already allocated")
+        self.scan()
+        counters = self.manager.overview()["counters"]
+        self.assertEqual((counters["total"], counters["critical"], counters["stopped"]), (1, 1, 1))
+
     def test_missing_variable_and_unreachable_project_are_explained(self):
         self.project("web", {"app": {}})
         self.compose.missing = "DB_PASSWORD"
@@ -254,7 +282,7 @@ class ProbeTests(unittest.TestCase):
         def container(image, labels, digest):
             return mock.Mock(attrs={"Image": digest, "State": {"Status": "running"}, "Config": {"Image": image, "Labels": labels}})
         other = container("nginx:1", {}, "sha256:1")
-        local_web = container("dcc-web:local-0.4.0", {"io.dcc.web.remote-maintenance": "1"}, "sha256:2")
+        local_web = container("dcc-web:local-0.4.1", {"io.dcc.web.remote-maintenance": "1"}, "sha256:2")
         updater = container("dcc:qa", {"com.hattimon.dcc-updater": "true"}, "sha256:3")
         self.assertIsNone(probe_image([other]))
         self.assertEqual(probe_image([other, local_web]), "sha256:2")

@@ -16,6 +16,7 @@ from .inventory import port_span
 from .store import digest
 
 SEVERITIES = ("critical", "high", "warning", "info")
+BUILT_IN = {"bridge", "host", "none", "default"}  # Docker finds these by name.
 LAN_DRIVERS = {"macvlan", "ipvlan"}  # These use a host subnet on purpose.
 HOST_KINDS = {"lan": "subnet_lan", "vpn": "subnet_vpn", "virtual": "subnet_host", "reserved": "subnet_host"}
 REPAIRABLE = {"subnet_lan", "subnet_vpn", "subnet_host", "subnet_docker", "port", "static_ip"}
@@ -321,6 +322,8 @@ def missing_networks(snapshot: dict[str, Any]) -> Iterable[dict[str, Any]]:
         if container["running"]:
             continue
         for name, item in container["networks"].items():
-            if item["id"] and item["id"] not in known:
+            # The default bridge gets a new ID whenever Docker restarts, so a stopped container
+            # always remembers an old one. Docker still starts it on the current bridge.
+            if name not in BUILT_IN and item["id"] and item["id"] not in known:
                 yield finding("missing_network", "critical" if container["failed"] else "info", resource=name, project=container["project"],
                               service=container["service"], container=container["name"], network=name, latent=not container["failed"])
