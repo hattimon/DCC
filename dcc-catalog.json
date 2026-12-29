@@ -1103,8 +1103,8 @@
       "homepage_url": "https://about.gitea.com/",
       "icon_text": "🛠",
       "upstream_repo": "go-gitea/gitea",
-      "latest_release": "v28.5.0",
-      "latest_release_url": "https://github.com/go-gitea/gitea/releases/tag/v28.5.0",
+      "latest_release": "v29.0.0",
+      "latest_release_url": "https://github.com/go-gitea/gitea/releases/tag/v29.0.0",
       "icon_url": "catalog/media/icons/gitea.png"
     },
     {
@@ -1503,8 +1503,8 @@
       "homepage_url": "https://ntfy.sh/",
       "icon_text": "🔔",
       "upstream_repo": "binwiederhier/ntfy",
-      "latest_release": "v2.39.0",
-      "latest_release_url": "https://github.com/binwiederhier/ntfy/releases/tag/v2.39.0",
+      "latest_release": "v2.40.0",
+      "latest_release_url": "https://github.com/binwiederhier/ntfy/releases/tag/v2.40.0",
       "icon_url": "catalog/media/icons/ntfy.png"
     },
     {
