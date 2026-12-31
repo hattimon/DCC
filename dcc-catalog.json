@@ -534,8 +534,8 @@
       "homepage_url": "https://nodejs.org/",
       "icon_text": "💻",
       "upstream_repo": "nodejs/node",
-      "latest_release": "v27.0.0-alpha.0.5.0",
-      "latest_release_url": "https://github.com/nodejs/node/releases/tag/v27.0.0-alpha.0.5.0",
+      "latest_release": "v27.0.0-alpha.0.6.0",
+      "latest_release_url": "https://github.com/nodejs/node/releases/tag/v27.0.0-alpha.0.6.0",
       "icon_url": "catalog/media/icons/nodejs.png"
     },
     {
@@ -1155,8 +1155,8 @@
       "homepage_url": "https://uptime.kuma.pet/",
       "icon_text": "📊",
       "upstream_repo": "louislam/uptime-kuma",
-      "latest_release": "2.5.13",
-      "latest_release_url": "https://github.com/louislam/uptime-kuma/releases/tag/2.5.13",
+      "latest_release": "2.5.14",
+      "latest_release_url": "https://github.com/louislam/uptime-kuma/releases/tag/2.5.14",
       "icon_url": "catalog/media/icons/uptime-kuma.png"
     },
     {
@@ -1503,8 +1503,8 @@
       "homepage_url": "https://ntfy.sh/",
       "icon_text": "🔔",
       "upstream_repo": "binwiederhier/ntfy",
-      "latest_release": "v2.40.0",
-      "latest_release_url": "https://github.com/binwiederhier/ntfy/releases/tag/v2.40.0",
+      "latest_release": "v2.41.0",
+      "latest_release_url": "https://github.com/binwiederhier/ntfy/releases/tag/v2.41.0",
       "icon_url": "catalog/media/icons/ntfy.png"
     },
     {
